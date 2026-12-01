@@ -67,7 +67,7 @@
       <nav class="_cls-navItems _cls-accountItems _cls-anonymous">
         <a href="{% url 'organizations:list' %}" class="_cls-navItem">
           <span class="icon">{% icon "organization" %}</span>
-          Organizations
+          {% trans "Find your org" %}
         </a>
         <a title="{% trans 'Sign up' %}" class="_cls-navItem _cls-signUp" href="{% url 'account_signup' %}{% pass_query %}">
           {% trans "Sign up" %}

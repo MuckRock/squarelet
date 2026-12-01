@@ -96,14 +96,12 @@ def test_organizations_is_grouped_with_the_account_dropdown_not_products(user_fa
     )
 
 
-def test_signed_out_visitors_get_organizations_beside_sign_up_and_sign_in():
+def test_signed_out_visitors_find_their_org_beside_sign_up_and_sign_in():
     content = Client().get(reverse("organizations:list")).content
+    links = _top_level_links(_account_nav(content))
 
-    assert list(_top_level_links(_account_nav(content))) == [
-        "Organizations",
-        "Sign up",
-        "Sign in",
-    ]
+    assert list(links) == ["Find your org", "Sign up", "Sign in"]
+    assert links["Find your org"] == reverse("organizations:list")
     assert not _top_level_links(_domain_nav(content))
 
 
