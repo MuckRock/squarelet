@@ -6,6 +6,7 @@
 ._cls-main {
   display: flex;
   align-items: center;
+  margin: 0 auto;
 }
 
 /* Logged-out layout (no sidebar) */
@@ -101,6 +102,24 @@
 .introduction h2,
 p {
   margin: 0;
+}
+
+.content section.introduction h2 {
+  width: 100%;
+  text-align: center;
+  font-size: var(--font-xl);
+  margin-top: 3rem;
+}
+
+.content section.introduction p {
+  max-width: 32em;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.content section.introduction p.large {
+  font-size: 1.125em;
+  margin: 0.5em 0;
 }
 
 .introduction .card {
