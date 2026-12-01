@@ -124,6 +124,26 @@ LEGACY_PLAN_MAP = {
         "standard",
         "legacy-basic",
     ),
+    ("sunlight-basic", True): (
+        "sunlight-essential",
+        "monthly",
+        "standard",
+        "legacy-basic",
+    ),
+    # Grandfathered for organizations that bought Premium before it became
+    # Enhanced.
+    ("sunlight-premium", True): (
+        "sunlight-enhanced",
+        "monthly",
+        "standard",
+        "legacy-premium",
+    ),
+    ("sunlight-premium-annual", True): (
+        "sunlight-enhanced",
+        "annual",
+        "standard",
+        "legacy-premium",
+    ),
     # A Sunlight Basic subscription staff extended without billing it.
     ("sunlight-basic-annual", False): (
         "sunlight-essential",

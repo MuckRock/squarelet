@@ -71,10 +71,14 @@ PRICE_MATRIX = [
     # a coupon on top of list, because Stripe has no negative coupon and so
     # cannot express a rate *above* list at all; below-list deals use the
     # same mechanism rather than being handled a second way.  `insideclimate`
-    # is a bespoke Organization rate; `legacy-basic` preserves the older,
-    # cheaper Sunlight Basic rate for the subscribers who still hold it.
+    # is a bespoke Organization rate; `legacy-basic` and `legacy-premium`
+    # preserve the older Sunlight Basic and Premium rates for the
+    # organizations that bought them.
     ("organization", "monthly", "standard", "insideclimate", 3_000),
     ("sunlight-essential", "annual", "standard", "legacy-basic", 200_000),
+    ("sunlight-essential", "monthly", "standard", "legacy-basic", 17_000),
+    ("sunlight-enhanced", "monthly", "standard", "legacy-premium", 34_000),
+    ("sunlight-enhanced", "annual", "standard", "legacy-premium", 400_000),
     # The Election Accountability cohort's rate, one deal at both cadences:
     # two of its subscribers renew, one monthly.  $250/mo is $3,000/yr.
     ("sunlight-essential", "annual", "standard", "election-cohort", 300_000),
