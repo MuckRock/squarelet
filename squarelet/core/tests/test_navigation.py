@@ -26,6 +26,12 @@ def _top_level_links(nav):
     return {a.text_content().strip(): a.get("href") for a in nav.xpath("./a")}
 
 
+def _domain_nav(content):
+    return html.fromstring(content).xpath(
+        "//nav[contains(@class, '_cls-domainItems')]"
+    )[0]
+
+
 def _toggle(nav):
     return nav.xpath(".//button[contains(@class, '_cls-accountToggle')]")[0]
 
@@ -75,6 +81,30 @@ def test_members_see_neither_stats_nor_admin(user_factory):
 
     assert set(_menu_links(nav)) == {"Profile"}
     assert not _top_level_links(nav)
+
+
+def test_organizations_is_grouped_with_the_account_dropdown_not_products(user_factory):
+    client = Client()
+    client.force_login(user_factory())
+    content = client.get(reverse("organizations:list")).content
+
+    orgs = "_cls-orgsDropdown"
+    assert _account_nav(content).xpath(f".//div[contains(@class, '{orgs}')]")
+    assert not _domain_nav(content).xpath(f".//div[contains(@class, '{orgs}')]")
+    assert _domain_nav(content).xpath(
+        ".//button[contains(@class, '_cls-servicesToggle')]"
+    )
+
+
+def test_signed_out_visitors_get_organizations_beside_sign_up_and_sign_in():
+    content = Client().get(reverse("organizations:list")).content
+
+    assert list(_top_level_links(_account_nav(content))) == [
+        "Organizations",
+        "Sign Up",
+        "Sign In",
+    ]
+    assert not _top_level_links(_domain_nav(content))
 
 
 def test_a_page_can_point_the_admin_link_at_its_own_object(rf, user_factory):

@@ -24,27 +24,19 @@
             {% services_dropdown %}
           </div>
         </div>
-        {% if request.user.is_authenticated %}
-          <div class="_cls-orgsDropdown">
-            <button class="_cls-navItem _cls-orgsToggle">
-              {% icon "organization" %}
-              Organizations
-              {% icon "chevron-down" %}
-            </button>
-            <div class="_cls-orgsMenu">
-              {% orgs_dropdown %}
-            </div>
-          </div>
-        {% else %}
-          <a href="{% url 'organizations:list' %}" class="_cls-navItem">
-            <span class="icon">{% icon "organization" %}</span>
-            Organizations
-          </a>
-        {% endif %}
-      </nav>
       </nav>
       {% if request.user.is_authenticated %}
       <nav class="_cls-navItems _cls-accountItems">
+        <div class="_cls-orgsDropdown">
+          <button class="_cls-navItem _cls-orgsToggle">
+            {% icon "organization" %}
+            Organizations
+            {% icon "chevron-down" %}
+          </button>
+          <div class="_cls-orgsMenu">
+            {% orgs_dropdown %}
+          </div>
+        </div>
         <div class="_cls-accountDropdown">
           <button class="_cls-navItem _cls-accountToggle">
             {% avatar request.user 25 %}
@@ -73,6 +65,10 @@
       </nav>
       {% else %}
       <nav class="_cls-navItems _cls-accountItems _cls-anonymous">
+        <a href="{% url 'organizations:list' %}" class="_cls-navItem">
+          <span class="icon">{% icon "organization" %}</span>
+          Organizations
+        </a>
         <a title="{% trans 'Sign Up' %}" class="_cls-navItem" href="{% url 'account_signup' %}{% pass_query %}">
           {% trans "Sign Up" %}
         </a>
