@@ -83,16 +83,18 @@ def item_mrr(item, plan):
     """Monthly revenue from one subscription item, in dollars."""
     price = _field(item, "price")
     quantity = _field(item, "quantity") or 1
-    amount = _field(price, "unit_amount")
-    if amount is None:
+    unit_amount = _field(price, "unit_amount")
+    if unit_amount is None:
         # Tiered prices carry no unit amount, and a list call cannot expand
-        # their tiers; the plan's own pricing mirrors them.
-        return float(plan.cost(quantity))
+        # their tiers; the plan's own pricing mirrors them, per billing period.
+        amount = float(plan.cost(quantity))
+    else:
+        amount = unit_amount * quantity / 100
     recurring = _field(price, "recurring")
     months = MONTHS_PER_INTERVAL.get(_field(recurring, "interval"), 1) * (
         _field(recurring, "interval_count") or 1
     )
-    return amount * quantity / 100 / months
+    return amount / months
 
 
 def _timestamp(value):
