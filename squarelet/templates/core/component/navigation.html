@@ -45,11 +45,6 @@
       </nav>
       {% if request.user.is_authenticated %}
       <nav class="_cls-navItems _cls-accountItems">
-        {% if request.user.is_staff %}
-          <a href="{% url 'statistics:users' %}" class="_cls-navItem">
-            {% trans "Stats" %}
-          </a>
-        {% endif %}
         <div class="_cls-accountDropdown">
           <button class="_cls-navItem _cls-accountToggle">
             {% avatar request.user 25 %}
@@ -61,6 +56,9 @@
               {% trans "Profile" %}
             </a>
             {% if request.user.is_staff %}
+              <a href="{% url 'statistics:users' %}" class="_cls-accountItem">
+                {% trans "Stats" %}
+              </a>
               {% url 'admin:index' as admin_index %}
               <a href="{{ admin_link|default:admin_index }}" class="_cls-accountItem">
                 {% trans "Admin" %}

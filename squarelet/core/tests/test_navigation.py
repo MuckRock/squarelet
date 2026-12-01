@@ -46,7 +46,7 @@ def test_sign_out_and_admin_are_nested_in_the_account_dropdown(user_factory):
         "Sign Out"
     ]
     assert not nav.xpath("./form")
-    assert "Admin" not in _top_level_links(nav)
+    assert not _top_level_links(nav)
 
 
 def test_the_avatar_and_name_toggle_the_dropdown_instead_of_linking(user_factory):
@@ -63,18 +63,18 @@ def test_the_account_dropdown_links_to_the_profile(user_factory):
     assert _menu_links(nav)["Profile"] == reverse("users:redirect")
 
 
-def test_staff_get_a_stats_link_to_the_dashboards(user_factory):
+def test_staff_get_a_stats_link_in_the_account_dropdown_before_admin(user_factory):
     nav = _nav_for(user_factory(is_staff=True))
 
-    assert _top_level_links(nav)["Stats"] == reverse("statistics:users")
+    assert _menu_links(nav)["Stats"] == reverse("statistics:users")
+    assert list(_menu_links(nav)) == ["Profile", "Stats", "Admin"]
 
 
 def test_members_see_neither_stats_nor_admin(user_factory):
     nav = _nav_for(user_factory(is_staff=False))
 
-    assert "Stats" not in _top_level_links(nav)
-    assert "Admin" not in _menu_links(nav)
     assert set(_menu_links(nav)) == {"Profile"}
+    assert not _top_level_links(nav)
 
 
 def test_a_page_can_point_the_admin_link_at_its_own_object(rf, user_factory):
