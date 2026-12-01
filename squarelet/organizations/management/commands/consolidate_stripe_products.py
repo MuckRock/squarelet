@@ -77,8 +77,8 @@ PRICE_MATRIX = [
     ("organization", "monthly", "standard", "insideclimate", 3_000),
     ("sunlight-essential", "annual", "standard", "legacy-basic", 200_000),
     ("sunlight-essential", "monthly", "standard", "legacy-basic", 17_000),
-    ("sunlight-enhanced", "monthly", "standard", "legacy-premium", 34_000),
     ("sunlight-enhanced", "annual", "standard", "legacy-premium", 400_000),
+    ("sunlight-enhanced", "monthly", "standard", "legacy-premium", 34_000),
     # The Election Accountability cohort's rate, one deal at both cadences:
     # two of its subscribers renew, one monthly.  $250/mo is $3,000/yr.
     ("sunlight-essential", "annual", "standard", "election-cohort", 300_000),

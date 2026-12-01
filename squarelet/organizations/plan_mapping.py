@@ -118,6 +118,10 @@ LEGACY_PLAN_MAP = {
         "standard",
         "election-cohort",
     ),
+    # Grandfathered plans from Sunlight Beta 
+    # membership with lower annual price.
+    # "Basic" became "Essential"
+    # "Premium" became "Enhanced"
     ("sunlight-basic-annual", True): (
         "sunlight-essential",
         "annual",
@@ -130,8 +134,7 @@ LEGACY_PLAN_MAP = {
         "standard",
         "legacy-basic",
     ),
-    # Grandfathered for organizations that bought Premium before it became
-    # Enhanced.
+    
     ("sunlight-premium", True): (
         "sunlight-enhanced",
         "monthly",
