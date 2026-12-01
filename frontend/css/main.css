@@ -1194,6 +1194,10 @@ button._cls-navItem:hover {
   gap: 5px;
 }
 
+._cls-navItems._cls-accountItems  {
+  gap: 0.5em;
+}
+
 /*
  * Centering would float the smaller Sign in above Sign up's baseline.
  * Organizations stays centered because its icon skews its baseline.
@@ -1446,6 +1450,7 @@ a._cls-accountItem,
 button._cls-accountItem {
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: none;
@@ -1466,6 +1471,31 @@ button._cls-accountItem:hover {
   color: var(--gray-5);
   text-decoration: none;
 }
+
+._cls-staffActions {
+  margin: 0.25rem 0;
+  padding: 0.25rem;
+  border-radius: var(--radius-2);
+  background: var(--orange-1);
+  
+  & a._cls-accountItem:hover,
+  & button._cls-accountItem:hover {
+    background: var(--orange-2);
+    color: var(--orange-5);
+  }
+}
+
+._cls-staffActionsHeading {
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.125rem;
+  color: var(--orange-4);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cls-staffActions 
 
 ._cls-profDropdown._cls-active ._cls-avatar {
   background: #f1f1f1;

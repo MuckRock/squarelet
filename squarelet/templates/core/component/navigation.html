@@ -45,20 +45,23 @@
           </button>
           <div class="_cls-accountMenu">
             <a href="{% url 'users:redirect' %}" class="_cls-accountItem">
-              {% trans "Profile" %}
+              {% trans "Your Account" %}
             </a>
             {% if request.user.is_staff %}
-              <a href="{% url 'statistics:users' %}" class="_cls-accountItem">
-                {% trans "Stats" %}
-              </a>
-              {% url 'admin:index' as admin_index %}
-              <a href="{{ admin_link|default:admin_index }}" class="_cls-accountItem">
-                {% trans "Admin" %}
-              </a>
+              <section class="_cls-staffActions" aria-labelledby="account-staff-heading">
+                <h3 class="_cls-staffActionsHeading" id="account-staff-heading">{% trans "Staff" %}</h3>
+                <a href="{% url 'statistics:users' %}" class="_cls-accountItem">
+                  {% trans "Statistics" %}
+                </a>
+                {% url 'admin:index' as admin_index %}
+                <a href="{{ admin_link|default:admin_index }}" class="_cls-accountItem">
+                  {% trans "Admin panel" %}
+                </a>
+              </section>
             {% endif %}
             <form class="m-0" method="post" action="{% url 'account_logout' %}">
               {% csrf_token %}
-              <button class="_cls-accountItem">{% trans 'Sign Out' %}</button>
+              <button class="_cls-accountItem">{% trans 'Sign out' %}</button>
             </form>
           </div>
         </div>
@@ -69,10 +72,10 @@
           <span class="icon">{% icon "organization" %}</span>
           {% trans "Find your org" %}
         </a>
-        <a title="{% trans 'Sign up' %}" class="_cls-navItem _cls-signUp" href="{% url 'account_signup' %}{% pass_query %}">
+        <a title="{% trans 'Sign up' %}" class="btn primary small" href="{% url 'account_signup' %}{% pass_query %}">
           {% trans "Sign up" %}
         </a>
-        <a title="{% trans 'Sign in' %}" class="_cls-navItem _cls-signIn" href="{% url 'account_login' %}{% pass_query %}">
+        <a title="{% trans 'Sign in' %}" class="btn ghost small" href="{% url 'account_login' %}{% pass_query %}">
           {% trans "Sign in" %}
         </a>
       </nav>

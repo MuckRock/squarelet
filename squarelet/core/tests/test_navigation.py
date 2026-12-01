@@ -37,23 +37,23 @@ def _page_for(user=None):
 def test_members_get_profile_and_sign_out_links(user_factory):
     content = _page_for(user_factory())
 
-    assert _links(content)["Profile"] == reverse("users:redirect")
+    assert _links(content)["Your Account"] == reverse("users:redirect")
     assert _has_sign_out(content)
 
 
 def test_members_get_no_stats_or_admin_links(user_factory):
     links = _links(_page_for(user_factory(is_staff=False)))
 
-    assert "Stats" not in links
-    assert "Admin" not in links
+    assert "Statistics" not in links
+    assert "Admin panel" not in links
 
 
 def test_staff_also_get_stats_and_admin_links(user_factory):
     content = _page_for(user_factory(is_staff=True))
 
-    assert _links(content)["Profile"] == reverse("users:redirect")
-    assert _links(content)["Stats"] == reverse("statistics:users")
-    assert _links(content)["Admin"] == reverse("admin:index")
+    assert _links(content)["Your Account"] == reverse("users:redirect")
+    assert _links(content)["Statistics"] == reverse("statistics:users")
+    assert _links(content)["Admin panel"] == reverse("admin:index")
     assert _has_sign_out(content)
 
 
@@ -74,7 +74,7 @@ def test_a_page_can_point_the_admin_link_at_its_own_object(rf, user_factory):
         content = render_to_string(
             "core/component/navigation.html", {"request": request, **context}, request
         )
-        return _links(content)["Admin"]
+        return _links(content)["Admin panel"]
 
     assert admin_href(admin_link="/admin/users/user/42/change/") == (
         "/admin/users/user/42/change/"
