@@ -46,24 +46,32 @@
       {% if request.user.is_authenticated %}
       <nav class="_cls-navItems _cls-accountItems">
         {% if request.user.is_staff %}
-          {% if admin_link %}
-            <a title="{% trans 'Admin' %}" href="{{ admin_link }}" class="_cls-navItem">
-              {% trans "Admin" %}
-            </a>
-          {% else %}
-            <a title="{% trans 'Admin' %}" href="{% url 'admin:index' %}" class="_cls-navItem">
-              {% trans "Admin" %}
-            </a>
-          {% endif %}
+          <a href="{% url 'statistics:users' %}" class="_cls-navItem">
+            {% trans "Stats" %}
+          </a>
         {% endif %}
-        <a title="{% trans 'Your Account' %}" class="_cls-navItem" href="{% url 'users:redirect' %}">
-          {% avatar request.user 25 %}
-          {{ request.user.username }}
-        </a>
-        <form class="m-0" method="post" action="{% url 'account_logout' %}">
-          {% csrf_token %}
-          <button class="_cls-navItem">{% trans 'Sign Out' %}</button>
-        </form>
+        <div class="_cls-accountDropdown">
+          <button class="_cls-navItem _cls-accountToggle">
+            {% avatar request.user 25 %}
+            {{ request.user.username }}
+            {% icon "chevron-down" %}
+          </button>
+          <div class="_cls-accountMenu">
+            <a href="{% url 'users:redirect' %}" class="_cls-accountItem">
+              {% trans "Profile" %}
+            </a>
+            {% if request.user.is_staff %}
+              {% url 'admin:index' as admin_index %}
+              <a href="{{ admin_link|default:admin_index }}" class="_cls-accountItem">
+                {% trans "Admin" %}
+              </a>
+            {% endif %}
+            <form class="m-0" method="post" action="{% url 'account_logout' %}">
+              {% csrf_token %}
+              <button class="_cls-accountItem">{% trans 'Sign Out' %}</button>
+            </form>
+          </div>
+        </div>
       </nav>
       {% else %}
       <nav class="_cls-navItems _cls-accountItems _cls-anonymous">

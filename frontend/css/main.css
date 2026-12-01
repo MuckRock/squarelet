@@ -1400,6 +1400,59 @@ button._cls-navItem:hover {
   justify-content: center;
 }
 
+/* Account dropdown */
+._cls-accountDropdown {
+  position: relative;
+}
+
+._cls-accountToggle {
+  cursor: pointer;
+}
+
+._cls-accountMenu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  min-width: 12rem;
+  background: var(--white);
+  border: 1px solid var(--gray-2);
+  border-radius: var(--radius-3);
+  box-shadow: var(--shadow-2);
+  padding: 0.5rem;
+  margin-top: 0.25rem;
+  z-index: var(--z-dropdown);
+}
+
+._cls-accountDropdown[data-open="true"] ._cls-accountMenu {
+  display: block;
+}
+
+a._cls-accountItem,
+button._cls-accountItem {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--gray-5);
+  font-family: var(--font-sans);
+  font-size: var(--font-md, 16px);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  transition: background 0.2s ease;
+}
+
+a._cls-accountItem:hover,
+button._cls-accountItem:hover {
+  background: var(--blue-1);
+  color: var(--gray-5);
+  text-decoration: none;
+}
+
 ._cls-profDropdown._cls-active ._cls-avatar {
   background: #f1f1f1;
   border-bottom: solid 2px transparent;

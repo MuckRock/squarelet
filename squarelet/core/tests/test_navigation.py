@@ -1,0 +1,93 @@
+# Django
+from django.template.loader import render_to_string
+from django.test import Client
+from django.urls import reverse
+
+# Third Party
+import pytest
+from lxml import html
+
+pytestmark = pytest.mark.django_db()
+
+
+def _account_nav(content):
+    return html.fromstring(content).xpath(
+        "//nav[contains(@class, '_cls-accountItems')]"
+    )[0]
+
+
+def _nav_for(user):
+    client = Client()
+    client.force_login(user)
+    return _account_nav(client.get(reverse("organizations:list")).content)
+
+
+def _top_level_links(nav):
+    return {a.text_content().strip(): a.get("href") for a in nav.xpath("./a")}
+
+
+def _toggle(nav):
+    return nav.xpath(".//button[contains(@class, '_cls-accountToggle')]")[0]
+
+
+def _menu(nav):
+    return nav.xpath(".//div[contains(@class, '_cls-accountMenu')]")[0]
+
+
+def _menu_links(nav):
+    return {a.text_content().strip(): a.get("href") for a in _menu(nav).xpath(".//a")}
+
+
+def test_sign_out_and_admin_are_nested_in_the_account_dropdown(user_factory):
+    nav = _nav_for(user_factory(is_staff=True))
+
+    assert "Admin" in _menu_links(nav)
+    assert [b.text_content().strip() for b in _menu(nav).xpath(".//button")] == [
+        "Sign Out"
+    ]
+    assert not nav.xpath("./form")
+    assert "Admin" not in _top_level_links(nav)
+
+
+def test_the_avatar_and_name_toggle_the_dropdown_instead_of_linking(user_factory):
+    user = user_factory()
+    toggle = _toggle(_nav_for(user))
+
+    assert user.username in toggle.text_content()
+    assert not toggle.xpath(".//a")
+
+
+def test_the_account_dropdown_links_to_the_profile(user_factory):
+    nav = _nav_for(user_factory())
+
+    assert _menu_links(nav)["Profile"] == reverse("users:redirect")
+
+
+def test_staff_get_a_stats_link_to_the_dashboards(user_factory):
+    nav = _nav_for(user_factory(is_staff=True))
+
+    assert _top_level_links(nav)["Stats"] == reverse("statistics:users")
+
+
+def test_members_see_neither_stats_nor_admin(user_factory):
+    nav = _nav_for(user_factory(is_staff=False))
+
+    assert "Stats" not in _top_level_links(nav)
+    assert "Admin" not in _menu_links(nav)
+    assert set(_menu_links(nav)) == {"Profile"}
+
+
+def test_a_page_can_point_the_admin_link_at_its_own_object(rf, user_factory):
+    request = rf.get("/")
+    request.user = user_factory(is_staff=True)
+
+    def admin_href(**context):
+        content = render_to_string(
+            "core/component/navigation.html", {"request": request, **context}, request
+        )
+        return _menu_links(_account_nav(content))["Admin"]
+
+    assert admin_href(admin_link="/admin/users/user/42/change/") == (
+        "/admin/users/user/42/change/"
+    )
+    assert admin_href() == reverse("admin:index")

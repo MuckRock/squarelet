@@ -2,13 +2,15 @@ function setOpen(el: HTMLElement | null, open: boolean) {
   if (el) el.dataset.open = String(open);
 }
 
+const DROPDOWNS = [
+  { toggle: "._cls-servicesToggle", dropdown: "._cls-servicesDropdown" },
+  { toggle: "._cls-orgsToggle", dropdown: "._cls-orgsDropdown" },
+  { toggle: "._cls-accountToggle", dropdown: "._cls-accountDropdown" },
+];
+
 export function initNavigation() {
   const menuButton = document.querySelector<HTMLElement>("._cls-navMenuButton");
   const menu = document.querySelector<HTMLElement>("._cls-navMenu");
-  const servicesToggle = document.querySelector("._cls-servicesToggle");
-  const servicesDropdown = document.querySelector<HTMLElement>("._cls-servicesDropdown");
-  const orgsToggle = document.querySelector("._cls-orgsToggle");
-  const orgsDropdown = document.querySelector<HTMLElement>("._cls-orgsDropdown");
 
   // Mobile menu
   let menuOpen = false;
@@ -18,21 +20,20 @@ export function initNavigation() {
     if (menu) menu.dataset.menuOpen = String(menuOpen);
   });
 
-  // Each dropdown closes the other, and both close on any outside click.
-  const dropdowns = [servicesDropdown, orgsDropdown];
-  const closeAll = () => dropdowns.forEach((el) => setOpen(el, false));
+  // Opening a dropdown closes the others, and any outside click closes them all.
+  const dropdowns = DROPDOWNS.map(({ toggle, dropdown }) => ({
+    toggle: document.querySelector(toggle),
+    dropdown: document.querySelector<HTMLElement>(dropdown),
+  }));
+  const closeAll = () => dropdowns.forEach(({ dropdown }) => setOpen(dropdown, false));
 
-  function bindDropdown(toggle: Element | null, dropdown: HTMLElement | null) {
-    if (!toggle) return;
-    toggle.addEventListener("click", (e) => {
+  dropdowns.forEach(({ toggle, dropdown }) => {
+    toggle?.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = dropdown?.dataset.open !== "true";
       closeAll();
       setOpen(dropdown, open);
     });
-  }
-
-  bindDropdown(servicesToggle, servicesDropdown);
-  bindDropdown(orgsToggle, orgsDropdown);
-  if (servicesToggle || orgsToggle) document.addEventListener("click", closeAll);
+  });
+  if (dropdowns.some(({ toggle }) => toggle)) document.addEventListener("click", closeAll);
 }
