@@ -1194,6 +1194,20 @@ button._cls-navItem:hover {
   gap: 5px;
 }
 
+/*
+ * Centering would float the smaller Sign in above Sign up's baseline.
+ * Organizations stays centered because its icon skews its baseline.
+ */
+a._cls-navItem._cls-signUp,
+a._cls-navItem._cls-signIn {
+  align-self: baseline;
+}
+
+a._cls-navItem._cls-signIn {
+  font-size: var(--font-sm);
+  font-weight: 400;
+}
+
 ._cls-servicesDropdown {
   position: relative;
 }

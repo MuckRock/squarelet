@@ -101,8 +101,8 @@ def test_signed_out_visitors_get_organizations_beside_sign_up_and_sign_in():
 
     assert list(_top_level_links(_account_nav(content))) == [
         "Organizations",
-        "Sign Up",
-        "Sign In",
+        "Sign up",
+        "Sign in",
     ]
     assert not _top_level_links(_domain_nav(content))
 

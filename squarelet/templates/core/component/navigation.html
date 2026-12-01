@@ -69,11 +69,11 @@
           <span class="icon">{% icon "organization" %}</span>
           Organizations
         </a>
-        <a title="{% trans 'Sign Up' %}" class="_cls-navItem" href="{% url 'account_signup' %}{% pass_query %}">
-          {% trans "Sign Up" %}
+        <a title="{% trans 'Sign up' %}" class="_cls-navItem _cls-signUp" href="{% url 'account_signup' %}{% pass_query %}">
+          {% trans "Sign up" %}
         </a>
-        <a title="{% trans 'Sign In' %}" class="_cls-navItem" href="{% url 'account_login' %}{% pass_query %}">
-          {% trans "Sign In" %}
+        <a title="{% trans 'Sign in' %}" class="_cls-navItem _cls-signIn" href="{% url 'account_login' %}{% pass_query %}">
+          {% trans "Sign in" %}
         </a>
       </nav>
       {% endif %}
