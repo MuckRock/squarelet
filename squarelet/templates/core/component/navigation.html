@@ -24,54 +24,59 @@
             {% services_dropdown %}
           </div>
         </div>
-        {% if request.user.is_authenticated %}
-          <div class="_cls-orgsDropdown">
-            <button class="_cls-navItem _cls-orgsToggle">
-              {% icon "organization" %}
-              Organizations
-              {% icon "chevron-down" %}
-            </button>
-            <div class="_cls-orgsMenu">
-              {% orgs_dropdown %}
-            </div>
-          </div>
-        {% else %}
-          <a href="{% url 'organizations:list' %}" class="_cls-navItem">
-            <span class="icon">{% icon "organization" %}</span>
-            Organizations
-          </a>
-        {% endif %}
-      </nav>
       </nav>
       {% if request.user.is_authenticated %}
       <nav class="_cls-navItems _cls-accountItems">
-        {% if request.user.is_staff %}
-          {% if admin_link %}
-            <a title="{% trans 'Admin' %}" href="{{ admin_link }}" class="_cls-navItem">
-              {% trans "Admin" %}
+        <div class="_cls-orgsDropdown">
+          <button class="_cls-navItem _cls-orgsToggle">
+            {% icon "organization" %}
+            Organizations
+            {% icon "chevron-down" %}
+          </button>
+          <div class="_cls-orgsMenu">
+            {% orgs_dropdown %}
+          </div>
+        </div>
+        <div class="_cls-accountDropdown">
+          <button class="_cls-navItem _cls-accountToggle">
+            {% avatar request.user 25 %}
+            {{ request.user.username }}
+            {% icon "chevron-down" %}
+          </button>
+          <div class="_cls-accountMenu">
+            <a href="{% url 'users:redirect' %}" class="_cls-accountItem">
+              {% trans "Your Account" %}
             </a>
-          {% else %}
-            <a title="{% trans 'Admin' %}" href="{% url 'admin:index' %}" class="_cls-navItem">
-              {% trans "Admin" %}
-            </a>
-          {% endif %}
-        {% endif %}
-        <a title="{% trans 'Your Account' %}" class="_cls-navItem" href="{% url 'users:redirect' %}">
-          {% avatar request.user 25 %}
-          {{ request.user.username }}
-        </a>
-        <form class="m-0" method="post" action="{% url 'account_logout' %}">
-          {% csrf_token %}
-          <button class="_cls-navItem">{% trans 'Sign Out' %}</button>
-        </form>
+            {% if request.user.is_staff %}
+              <section class="_cls-staffActions" aria-labelledby="account-staff-heading">
+                <h3 class="_cls-staffActionsHeading" id="account-staff-heading">{% trans "Staff" %}</h3>
+                <a href="{% url 'statistics:users' %}" class="_cls-accountItem">
+                  {% trans "Statistics" %}
+                </a>
+                {% url 'admin:index' as admin_index %}
+                <a href="{{ admin_link|default:admin_index }}" class="_cls-accountItem">
+                  {% trans "Admin panel" %}
+                </a>
+              </section>
+            {% endif %}
+            <form class="m-0" method="post" action="{% url 'account_logout' %}">
+              {% csrf_token %}
+              <button class="_cls-accountItem">{% trans 'Sign out' %}</button>
+            </form>
+          </div>
+        </div>
       </nav>
       {% else %}
       <nav class="_cls-navItems _cls-accountItems _cls-anonymous">
-        <a title="{% trans 'Sign Up' %}" class="_cls-navItem" href="{% url 'account_signup' %}{% pass_query %}">
-          {% trans "Sign Up" %}
+        <a href="{% url 'organizations:list' %}" class="_cls-navItem">
+          <span class="icon">{% icon "organization" %}</span>
+          {% trans "Find your org" %}
         </a>
-        <a title="{% trans 'Sign In' %}" class="_cls-navItem" href="{% url 'account_login' %}{% pass_query %}">
-          {% trans "Sign In" %}
+        <a title="{% trans 'Sign up' %}" class="btn primary small" href="{% url 'account_signup' %}{% pass_query %}">
+          {% trans "Sign up" %}
+        </a>
+        <a title="{% trans 'Sign in' %}" class="btn ghost small" href="{% url 'account_login' %}{% pass_query %}">
+          {% trans "Sign in" %}
         </a>
       </nav>
       {% endif %}

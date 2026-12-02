@@ -7,15 +7,18 @@ function render() {
     <button class="_cls-navMenuButton"></button>
     <div class="_cls-navMenu"></div>
     <div class="_cls-servicesDropdown"><button class="_cls-servicesToggle"></button></div>
-    <div class="_cls-orgsDropdown"><button class="_cls-orgsToggle"></button></div>`;
+    <div class="_cls-orgsDropdown"><button class="_cls-orgsToggle"></button></div>
+    <div class="_cls-accountDropdown"><button class="_cls-accountToggle"></button></div>`;
   initNavigation();
   return {
     menuButton: document.querySelector<HTMLElement>("._cls-navMenuButton")!,
     menu: document.querySelector<HTMLElement>("._cls-navMenu")!,
     services: document.querySelector<HTMLElement>("._cls-servicesDropdown")!,
     orgs: document.querySelector<HTMLElement>("._cls-orgsDropdown")!,
+    account: document.querySelector<HTMLElement>("._cls-accountDropdown")!,
     servicesToggle: document.querySelector<HTMLElement>("._cls-servicesToggle")!,
     orgsToggle: document.querySelector<HTMLElement>("._cls-orgsToggle")!,
+    accountToggle: document.querySelector<HTMLElement>("._cls-accountToggle")!,
   };
 }
 
@@ -40,6 +43,24 @@ describe("navigation", () => {
     orgsToggle.click();
     expect(orgs.dataset.open).toBe("true");
     expect(services.dataset.open).toBe("false");
+  });
+
+  it("opening the account dropdown closes the organizations dropdown, and the reverse", () => {
+    const { orgs, account, orgsToggle, accountToggle } = render();
+    orgsToggle.click();
+    accountToggle.click();
+    expect(account.dataset.open).toBe("true");
+    expect(orgs.dataset.open).toBe("false");
+    orgsToggle.click();
+    expect(orgs.dataset.open).toBe("true");
+    expect(account.dataset.open).toBe("false");
+  });
+
+  it("a click elsewhere on the page closes an open account dropdown", () => {
+    const { account, accountToggle } = render();
+    accountToggle.click();
+    document.body.click();
+    expect(account.dataset.open).toBe("false");
   });
 
   it("a click elsewhere on the page closes an open dropdown", () => {

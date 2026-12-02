@@ -11,32 +11,30 @@
 {% block content %}
 {% if not user.is_authenticated %}
 <article id="organization_list" class="org-list-page">
-  <header>
-    <h1>{% trans "Organizations" %}</h1>
-  </header>
   <div class="content">
-    <header>
-      <h1>{% trans "Organizations" %}</h1>
-    </header>
-    <section class="search">
-      <h2>{% trans "Search organizations" %}</h2>
-      <div id="org_search"></div>
-    </section>
     <section class="introduction">
-      <h2>{% trans "Collaborate securely and share privately within MuckRock organizations" %}</h2>
+      <h2>{% trans "Collaborate and share resources with your whole team" %}</h2>
+      <p class="large">
+        {% blocktrans %}
+          Designed for teams collaborating on reporting, research, and more, organizations make it easy to work together when using MuckRock’s tools.
+        {% endblocktrans %}
+      </p>
       <p>
         {% blocktrans %}
-        Organization members have access to the permissions and purchases allowed by administrators.
-        Designed for teams collaborating on reporting, research, and more, organizations make it easy to work together when using MuckRock's tools.
+        Members have access to all the resources and benefits from their organization’s subscriptions.
         {% endblocktrans %}
       </p>
       <div class="card card--stack">
         <p class="lead">{% blocktrans %}You need a MuckRock account to join and create organizations.{% endblocktrans %}</p>
         <div class="btn-group">
-          <a class="btn primary" href="{% url 'account_login' %}?next={% url "organizations:list" %}">{% trans "Sign in" %}</a>
-          <a class="btn ghost" href="{% url 'account_signup' %}?next={% url "organizations:list" %}">{% trans "Create account" %}</a>
+          <a class="btn primary" href="{% url 'account_signup' %}?next={% url "organizations:list" %}">{% trans "Create account" %}</a>
+          <a class="btn ghost" href="{% url 'account_login' %}?next={% url "organizations:list" %}">{% trans "Sign in" %}</a>
         </div>
       </div>
+    </section>
+    <section class="search">
+      <h2>{% trans "Search organizations" %}</h2>
+      <div id="org_search"></div>
     </section>
   </div>
 </article>
