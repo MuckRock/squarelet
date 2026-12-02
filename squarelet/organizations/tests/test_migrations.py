@@ -34,6 +34,7 @@ UNIQUE_CARD = "payment_method_unique_stripe_id"
 PRICE_REQUIRED = "plan_price_required"
 # By full name: the merge migration above it ends in the same words.
 PLAN_SERVICE = ("0088_organization_nonprofit", "0089_plan_service")
+LEGACY_SUNLIGHT_SERVICE = "legacy_sunlight_plan_service"
 
 
 def _bracket(suffix):
@@ -586,3 +587,61 @@ class TestPlanProductBecomesItsService:
         back = migrate_to(before)
         plan = back.get_model(APP, "Plan").objects.get(slug="svc-scoutpost")
         assert plan.product == "scoutpost"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestLegacySunlightPlansGetTheirService:
+    """0092 puts the Sunlight plans sold before services on the Sunlight one."""
+
+    @pytest.fixture(autouse=True)
+    def _leave_the_database_migrated(self):
+        yield
+        migrate_to_latest()
+
+    @staticmethod
+    def _plans(apps, services):
+        """Each slug on the service named beside it, None for no service."""
+        Plan = apps.get_model(APP, "Plan")
+        Service = apps.get_model("services", "Service")
+        for slug, service in services.items():
+            Plan.objects.update_or_create(
+                slug=slug,
+                defaults={
+                    "name": slug,
+                    "service": service and Service.objects.get(slug=service),
+                },
+            )
+
+    @staticmethod
+    def _services(apps, slugs):
+        Plan = apps.get_model(APP, "Plan")
+        return dict(
+            Plan.objects.filter(slug__in=slugs).values_list("slug", "service__slug")
+        )
+
+    def test_legacy_plans_without_a_service_count_as_sunlight(self):
+        before, target = _bracket(LEGACY_SUNLIGHT_SERVICE)
+        old = migrate_to(before)
+        for slug in (SUNLIGHT_SERVICE_SLUG, "muckrock"):
+            old.get_model("services", "Service").objects.get_or_create(
+                slug=slug, defaults={"name": slug}
+            )
+        plans = {
+            "sunlight-basic": None,
+            "sunlight-basic-annual": None,
+            "sunlight-premium": None,
+            "sunlight-premium-annual": "muckrock",
+            "unrelated": None,
+        }
+        self._plans(old, plans)
+
+        new = migrate_to(target)
+
+        assert self._services(new, plans) == {
+            "sunlight-basic": SUNLIGHT_SERVICE_SLUG,
+            "sunlight-basic-annual": SUNLIGHT_SERVICE_SLUG,
+            "sunlight-premium": SUNLIGHT_SERVICE_SLUG,
+            # A service set by hand is left alone.
+            "sunlight-premium-annual": "muckrock",
+            "unrelated": None,
+        }

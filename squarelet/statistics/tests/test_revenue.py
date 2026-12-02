@@ -187,17 +187,6 @@ def test_a_plan_sold_under_the_sunlight_service_counts_as_sunlight():
     assert row(report, "2026-09", "sunlight")["subs_end"] == 1
 
 
-def test_a_legacy_sunlight_plan_without_a_service_counts_as_sunlight():
-    PlanFactory(name="Sunlight Premium", slug="sunlight-premium", service=None)
-
-    report = revenue_report(
-        [stripe_sub("squarelet_plan_sunlight-premium", 34000, (2026, 1, 15))]
-    )
-
-    assert row(report, "2026-09", "sunlight")["subs_end"] == 1
-    assert row(report, "2026-09", "other")["subs_end"] == 0
-
-
 def test_a_legacy_price_finds_its_plan_by_slug():
     PlanFactory(name="Professional", slug="professional")
 
