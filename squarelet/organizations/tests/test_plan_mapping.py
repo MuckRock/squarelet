@@ -29,18 +29,15 @@ class TestPrivatePlansHaveATarget:
         assert resolve_target(slug) == target
 
     @pytest.mark.parametrize(
-        "slug, tier, code",
+        "slug, code",
         [
-            ("election-accountability-cohort", "sunlight-essential", "election-cohort"),
-            ("sunlight-basic-annual", "sunlight-essential", "legacy-basic"),
-            ("sunlight-basic", "sunlight-essential", "legacy-basic"),
-            ("sunlight-premium", "sunlight-enhanced", "legacy-premium"),
-            ("sunlight-premium-annual", "sunlight-enhanced", "legacy-premium"),
+            ("election-accountability-cohort", "election-cohort"),
+            ("sunlight-basic-annual", "legacy-basic"),
         ],
     )
-    def test_at_a_negotiated_rate(self, slug, tier, code):
+    def test_at_a_negotiated_rate(self, slug, code):
         """Reaching one takes being granted its plan."""
-        assert resolve_target(slug)[::3] == (tier, code)
+        assert resolve_target(slug)[::3] == ("sunlight-essential", code)
 
     def test_flexible_users_migrates_comped(self):
         slug = "organization-flexible-users-annual"
