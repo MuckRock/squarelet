@@ -903,6 +903,11 @@ class Subscription(Cancellable, models.Model):
             and self.cancel_at > self.next_date
         )
 
+    @property
+    def awaiting_payment(self):
+        """Does any of this subscription's invoices still need paying?"""
+        return self.invoices.exclude(status__in=["paid", "void"]).exists()
+
     def extend(self):
         """Run a one-time purchase for one more term, charged when it renews.
 
@@ -914,7 +919,8 @@ class Subscription(Cancellable, models.Model):
         if self.extended:
             raise SubscriptionError(f"This already runs until {self.end_date}.")
         stripe_sub = self.stripe_subscription
-        if stripe_sub is None or stripe_sub.status != "active":
+        # Stripe calls an invoiced subscription active before its invoice is paid.
+        if stripe_sub is None or stripe_sub.status != "active" or self.awaiting_payment:
             raise SubscriptionError(
                 "This purchase can be extended once its payment has gone through."
             )
