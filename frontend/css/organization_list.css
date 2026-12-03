@@ -6,6 +6,11 @@
 ._cls-main {
   display: flex;
   align-items: center;
+}
+
+/* Auto margins stop `._cls-main` filling the page, which collapses the
+ * sidebar layouts that share this stylesheet. */
+._cls-main:has(> .org-list-page) {
   margin: 0 auto;
 }
 
