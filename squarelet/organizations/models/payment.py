@@ -930,10 +930,12 @@ class Subscription(Cancellable, models.Model):
 
         A card payer gets the invoice at the moment they act; Stripe's
         default would defer it to the upcoming invoice, leaving
-        `settle_added_line` nothing to authenticate.  Invoiced organizations
-        stay on the default deliberately.
+        `settle_added_line` nothing to authenticate.  So does an annual
+        invoiced organization, whose next invoice could be a year away.  One
+        invoiced monthly waits for its next invoice, at most a month off,
+        rather than getting a second one mid-term.
         """
-        if self.collection_method == "send_invoice":
+        if self.collection_method == "send_invoice" and self.interval == "monthly":
             return "create_prorations"
         return "always_invoice"
 
