@@ -156,6 +156,15 @@ class TestExtend:
         service.modify.assert_called_once()
 
     @pytest.mark.django_db()
+    def test_a_purchase_stripe_gives_no_period_end_is_refused(self, one_off):
+        subscription, service = one_off()
+        service.get_current_period_end.return_value = None
+
+        with pytest.raises(SubscriptionError):
+            subscription.extend()
+        service.modify.assert_not_called()
+
+    @pytest.mark.django_db()
     def test_a_card_payer_needs_a_card(self, one_off, mocker):
         """The renewal is charged automatically."""
         subscription, service = one_off()

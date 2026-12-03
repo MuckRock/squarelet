@@ -692,23 +692,27 @@ class BaseExtendSubscription(SubscriptionObjectMixin, UpdateView):
     def get(self, request, *args, **kwargs):
         self.object = self.get_object()
         subscription = self.get_subscription()
-        if subscription is None or subscription.extended:
-            return redirect(self.reverse_subject("subscriptions"))
-        return super().get(request, *args, **kwargs)
-
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        subscription = self.get_subscription()
-        stripe_sub = subscription.stripe_subscription if subscription else None
-        if stripe_sub:
-            lines = list(subscription.items.select_related("plan", "plan_price"))
-            context.update(
+        redirect_url = self.reverse_subject("subscriptions")
+        if subscription is None:
+            return redirect(redirect_url)
+        try:
+            subscription.check_extendable()
+            ends_on = localtime(subscription.next_term_end).date()
+        except SubscriptionError as exc:
+            messages.error(request, str(exc))
+            return redirect(redirect_url)
+        except stripe.StripeError as exc:
+            messages.error(request, f"Stripe error: {format_stripe_error(exc)}")
+            return redirect(redirect_url)
+        lines = list(subscription.items.select_related("plan", "plan_price"))
+        return self.render_to_response(
+            self.get_context_data(
                 plans=[line.plan.name for line in lines],
                 cost=sum(line.price * line.quantity for line in lines),
                 renews_on=subscription.next_date,
-                ends_on=localtime(subscription.next_term_end).date(),
+                ends_on=ends_on,
             )
-        return context
+        )
 
     def form_valid(self, form):
         subscription = self.get_subscription()
