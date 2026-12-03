@@ -3421,7 +3421,7 @@ class TestExtendSubscription(ViewTestMixin):
         )
         mocker.patch(
             "squarelet.organizations.models.Subscription.stripe_subscription",
-            MagicMock(),
+            MagicMock(status="active"),
         )
         mocker.patch(
             "squarelet.organizations.models.Subscription.next_term_end",
@@ -3433,6 +3433,60 @@ class TestExtendSubscription(ViewTestMixin):
         assert response.status_code == 200
         assert response.context_data["renews_on"] == date(2027, 2, 28)
         assert response.context_data["ends_on"] == date(2027, 3, 31)
+
+    @pytest.mark.parametrize(
+        ("stripe_subscription", "message"),
+        [
+            (None, "This purchase has ended."),
+            (
+                MagicMock(status="incomplete"),
+                "This purchase can be extended once its payment has gone through.",
+            ),
+        ],
+        ids=["gone from Stripe", "not yet paid"],
+    )
+    def test_the_confirmation_is_not_shown_for_a_purchase_it_cannot_extend(
+        self,
+        rf,
+        user_factory,
+        organization_factory,
+        subscription_item_factory,
+        mocker,
+        stripe_subscription,
+        message,
+    ):
+        admin, organization, subscription = self.one_off(
+            user_factory, organization_factory, subscription_item_factory
+        )
+        mocker.patch(
+            "squarelet.organizations.models.Subscription.stripe_subscription",
+            stripe_subscription,
+        )
+
+        response = self.call_view(rf, admin, slug=organization.slug, pk=subscription.pk)
+
+        assert response.status_code == 302
+        self.assert_message(messages.ERROR, message)
+
+    def test_a_stripe_outage_on_the_confirmation_is_shown_not_raised(
+        self, rf, user_factory, organization_factory, subscription_item_factory, mocker
+    ):
+        admin, organization, subscription = self.one_off(
+            user_factory, organization_factory, subscription_item_factory
+        )
+        mocker.patch(
+            "squarelet.organizations.models.Subscription.stripe_subscription",
+            new_callable=mocker.PropertyMock,
+            side_effect=stripe.APIConnectionError("Stripe is down"),
+        )
+        mocker.patch(
+            "squarelet.payments.views.format_stripe_error", return_value="try later"
+        )
+
+        response = self.call_view(rf, admin, slug=organization.slug, pk=subscription.pk)
+
+        assert response.status_code == 302
+        self.assert_message(messages.ERROR, "Stripe error: try later")
 
     def test_it_extends_and_logs(
         self, rf, user_factory, organization_factory, subscription_item_factory, mocker

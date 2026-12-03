@@ -908,22 +908,31 @@ class Subscription(Cancellable, models.Model):
         """Does any of this subscription's invoices still need paying?"""
         return self.invoices.exclude(status__in=["paid", "void"]).exists()
 
-    def extend(self):
-        """Run a one-time purchase for one more term, charged when it renews.
+    def check_extendable(self):
+        """Raise SubscriptionError saying why this can't be extended now.
 
-        Buying it again is refused while it's held, which left a gap between
-        terms.  Returns the new end date.
+        Reads the subscription from Stripe, so it can raise a StripeError too.
         """
         if self.kind != "one_off":
             raise SubscriptionError("Only a one-time purchase can be extended.")
         if self.extended:
             raise SubscriptionError(f"This already runs until {self.end_date}.")
         stripe_sub = self.stripe_subscription
+        if stripe_sub is None:
+            raise SubscriptionError("This purchase has ended.")
         # Stripe calls an invoiced subscription active before its invoice is paid.
-        if stripe_sub is None or stripe_sub.status != "active" or self.awaiting_payment:
+        if stripe_sub.status != "active" or self.awaiting_payment:
             raise SubscriptionError(
                 "This purchase can be extended once its payment has gone through."
             )
+
+    def extend(self):
+        """Run a one-time purchase for one more term, charged when it renews.
+
+        Buying it again is refused while it's held, which left a gap between
+        terms.  Returns the new end date.
+        """
+        self.check_extendable()
         if (
             self.collection_method == "charge_automatically"
             and not self.organization.customer().stripe_payment_method_id
@@ -956,15 +965,18 @@ class Subscription(Cancellable, models.Model):
         """When the term after this one would end, as Stripe bills it.
 
         Stripe counts periods from the anchor's day, so a term billed from the
-        31st that ends on Feb 28 runs to Mar 31, not Mar 28.
+        31st that ends on Feb 28 runs to Mar 31, not Mar 28.  Raises
+        SubscriptionError when Stripe has no current period for it.
         """
         stripe_sub = self.stripe_subscription
-        period_end = datetime.fromtimestamp(
+        period_end = (
             get_payment_provider()
             .get_subscription_service()
-            .get_current_period_end(stripe_sub),
-            tz=dt_timezone.utc,
+            .get_current_period_end(stripe_sub)
         )
+        if period_end is None:
+            raise SubscriptionError("Stripe has no current term for this purchase.")
+        period_end = datetime.fromtimestamp(period_end, tz=dt_timezone.utc)
         anchor = datetime.fromtimestamp(
             stripe_sub["billing_cycle_anchor"], tz=dt_timezone.utc
         )
