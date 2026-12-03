@@ -2008,6 +2008,35 @@ class TestManageSubscriptions(ViewTestMixin):
 
         assert (b"Extend for another term" in response.content) is offered
 
+    def test_an_unpaid_purchase_is_not_offered_another_term(
+        self,
+        rf,
+        user_factory,
+        organization_factory,
+        subscription_item_factory,
+        invoice_factory,
+    ):
+        admin = user_factory()
+        organization = organization_factory(admins=[admin])
+        line = subscription_item_factory(
+            subscription__organization=organization,
+            subscription__kind="one_off",
+            subscription__collection_method="send_invoice",
+            subscription__stripe_status="active",
+            subscription__cancelled=True,
+            subscription__cancel_at=date(2027, 2, 28),
+            subscription__current_period_end=datetime(
+                2027, 2, 28, 12, tzinfo=dt_timezone.utc
+            ),
+        )
+        invoice_factory(
+            organization=organization, subscription=line.subscription, status="open"
+        )
+
+        response = self.call_view(rf, admin, slug=organization.slug).render()
+
+        assert b"Extend for another term" not in response.content
+
     def test_a_priced_line_shows_its_own_price(
         self,
         rf,

@@ -131,6 +131,31 @@ class TestExtend:
         service.modify.assert_not_called()
 
     @pytest.mark.django_db()
+    def test_an_invoiced_purchase_waits_for_its_invoice(self, one_off, invoice_factory):
+        """Stripe calls it active while the invoice is still open."""
+        subscription, service = one_off(collection_method="send_invoice")
+        invoice = invoice_factory(
+            organization=subscription.organization,
+            subscription=subscription,
+            status="open",
+        )
+
+        with pytest.raises(SubscriptionError):
+            subscription.extend()
+        service.modify.assert_not_called()
+
+        invoice.status = "paid"
+        invoice.save()
+        # A voided invoice is owed by nobody.
+        invoice_factory(
+            organization=subscription.organization,
+            subscription=subscription,
+            status="void",
+        )
+        subscription.extend()
+        service.modify.assert_called_once()
+
+    @pytest.mark.django_db()
     def test_a_card_payer_needs_a_card(self, one_off, mocker):
         """The renewal is charged automatically."""
         subscription, service = one_off()
