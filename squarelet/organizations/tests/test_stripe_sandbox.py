@@ -462,10 +462,9 @@ class TestProratedInvoicing:
     """When the customer is billed for a plan added mid-period.
 
     Stripe's default writes the proration onto the *upcoming* invoice and
-    raises nothing now, so a card payer who added a plan saw no charge and
-    no invoice until the next cycle.  `Subscription.proration_behavior`
-    splits the two audiences; both halves are worth pinning, because each
-    is only visible against real Stripe.
+    raises nothing now, so a customer who added a plan saw no charge and no
+    invoice until the next cycle.  Each kind of payer is worth pinning,
+    because each is only visible against real Stripe.
     """
 
     def test_a_card_payer_is_invoiced_for_the_added_plan_now(
@@ -488,13 +487,13 @@ class TestProratedInvoicing:
         # it down, or the charge happens with nothing here to show it.
         assert organization.invoices.filter(invoice_id=invoice_id).exists()
 
-    def test_an_invoiced_organization_gets_no_second_invoice(
+    def test_an_annual_invoiced_organization_is_invoiced_for_the_added_plan_now(
         self, organization_factory, plan_factory, sandbox
     ):
-        """Their change rides on the next scheduled invoice.
+        """Its next scheduled invoice could be a year away.
 
-        `always_invoice` would email them a separate one, with its own due
-        date, part-way through a term they have already been billed for.
+        Sent for payment by invoice like the rest of its bills, not charged to
+        the card on file.
         """
         organization = organization_factory()
         with_card(organization, sandbox)
@@ -506,7 +505,15 @@ class TestProratedInvoicing:
         second = paid_plan(plan_factory, sandbox, price=120, annual=True)
         start(organization, second, sandbox, payment_method="invoice")
 
-        assert stripe_invoice_ids(subscription_id) == before
+        added = stripe_invoice_ids(subscription_id) - before
+        assert len(added) == 1
+        invoice = stripe.Invoice.retrieve(added.pop())
+        assert invoice["total"] > 0
+        assert invoice["collection_method"] == "send_invoice"
+        # Stripe finalizes and emails it about an hour later, as it does every
+        # invoice sent for payment.
+        assert invoice["status"] == "draft"
+        assert invoice["auto_advance"]
 
 
 class TestWhatIsDueToday:
