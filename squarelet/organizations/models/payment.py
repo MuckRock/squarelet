@@ -926,11 +926,12 @@ class Subscription(Cancellable, models.Model):
                 "This purchase can be extended once its payment has gone through."
             )
 
+    @transaction.atomic
     def extend(self):
         """Run a one-time purchase for one more term, charged when it renews.
 
-        Buying it again is refused while it's held, which left a gap between
-        terms.  Returns the new end date.
+        Returns the new end date.  Stripe is changed last, so make any other
+        writes in the same transaction before calling this.
         """
         self.check_extendable()
         if (
@@ -944,20 +945,15 @@ class Subscription(Cancellable, models.Model):
                 )
             )
         new_end = self.next_term_end
-        updated = (
-            get_payment_provider()
-            .get_subscription_service()
-            .modify(
-                self.subscription_id,
-                cancel_at=int(new_end.timestamp()),
-                # Ending off a period boundary would prorate the last term.
-                proration_behavior="none",
-            )
-        )
-        if updated:
-            self.cache_stripe_subscription_fields(updated)
         self.mark_cancelled(new_end)
         self.save()
+        # Last: a database write after it would roll back without undoing it.
+        get_payment_provider().get_subscription_service().modify(
+            self.subscription_id,
+            cancel_at=int(new_end.timestamp()),
+            # Ending off a period boundary would prorate the last term.
+            proration_behavior="none",
+        )
         return self.cancel_at
 
     @property
