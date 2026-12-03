@@ -45,6 +45,7 @@ from squarelet.organizations.tasks import (
 from squarelet.payments.views import (
     BaseCancelSubscription,
     BaseEndSubscription,
+    BaseExtendSubscription,
     BaseManageSubscriptions,
     BasePaymentsList,
     BasePlanCheckout,
@@ -104,6 +105,10 @@ class EndSubscription(OrgSubscriptionView, BaseEndSubscription):
 
 
 class Resubscribe(OrgSubscriptionView, BaseResubscribe):
+    pass
+
+
+class ExtendSubscription(OrgSubscriptionView, BaseExtendSubscription):
     pass
 
 
