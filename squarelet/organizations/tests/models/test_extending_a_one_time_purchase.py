@@ -5,6 +5,7 @@
 
 # Django
 from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 
 # Standard Library
 from datetime import date, datetime, timezone as dt_timezone
@@ -12,6 +13,7 @@ from unittest.mock import MagicMock, Mock
 
 # Third Party
 import pytest
+import stripe
 
 # Squarelet
 from squarelet.organizations.choices import ChangeLogReason
@@ -165,6 +167,17 @@ class TestExtend:
         service.modify.assert_not_called()
 
     @pytest.mark.django_db()
+    def test_a_stripe_failure_leaves_it_ending_as_before(self, one_off):
+        subscription, service = one_off()
+        service.modify.side_effect = stripe.APIConnectionError("Stripe is down")
+
+        with pytest.raises(stripe.APIConnectionError):
+            subscription.extend()
+
+        subscription.refresh_from_db()
+        assert subscription.cancel_at == date(2027, 2, 28)
+
+    @pytest.mark.django_db()
     def test_a_card_payer_needs_a_card(self, one_off, mocker):
         """The renewal is charged automatically."""
         subscription, service = one_off()
@@ -206,3 +219,29 @@ class TestExtendSubscription:
         assert log.reason == ChangeLogReason.updated
         assert log.from_plan == plan
         assert log.to_plan == plan
+
+    @pytest.mark.django_db()
+    def test_a_failed_log_leaves_stripe_alone(self, one_off, mocker):
+        """Stripe can't be rolled back with the database."""
+        subscription, service = one_off()
+        mocker.patch(
+            "squarelet.organizations.models.changelog.OrganizationChangeLog.save",
+            side_effect=DatabaseError,
+        )
+
+        with pytest.raises(DatabaseError):
+            subscription.organization.extend_subscription(subscription)
+        service.modify.assert_not_called()
+
+    @pytest.mark.django_db()
+    def test_a_stripe_failure_leaves_nothing_behind(self, one_off):
+        subscription, service = one_off()
+        service.modify.side_effect = stripe.APIConnectionError("Stripe is down")
+        organization = subscription.organization
+
+        with pytest.raises(stripe.APIConnectionError):
+            organization.extend_subscription(subscription)
+
+        subscription.refresh_from_db()
+        assert not subscription.extended
+        assert not organization.change_logs.exists()
