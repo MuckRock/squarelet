@@ -1,5 +1,6 @@
 # Django
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.http.response import Http404
@@ -18,7 +19,7 @@ from allauth.account.models import EmailAddress
 
 # Squarelet
 from squarelet.core.tests.mixins import ViewTestMixin
-from squarelet.organizations.models import Invitation
+from squarelet.organizations.models import Invitation, Organization
 from squarelet.organizations.models.payment import Plan
 from squarelet.services.tests.factories import ServiceFactory
 from squarelet.users import forms, views
@@ -3261,6 +3262,31 @@ class TestPlanCheckout(ViewTestMixin):
         ).render()
 
         assert (b'value="invoice"' in page.content) == verified
+
+    def test_an_unverified_individual_cannot_pay_by_invoice(
+        self, rf, mocker, user_factory, plan_price_factory
+    ):
+        add_subscription = mocker.patch.object(Organization, "add_subscription")
+        user = user_factory()
+        user.individual_organization.verified_journalist = False
+        user.individual_organization.save()
+        plan = plan_price_factory(
+            plan__name="Solo", plan__service=ServiceFactory()
+        ).plan
+        plan_price_factory(plan=plan, interval="annual", amount=10_000)
+
+        response = self.call_view(
+            rf,
+            user,
+            {"payment_method": "invoice"},
+            username=user.username,
+            plan_slug=plan.slug,
+            interval="annual",
+        )
+
+        assert response.status_code == 302
+        add_subscription.assert_not_called()
+        self.assert_message(messages.ERROR, "Only verified users can pay by invoice.")
 
 
 @pytest.mark.django_db()

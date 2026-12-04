@@ -981,6 +981,8 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
             if price.interval != "annual":
                 return self._error(_("Only annual plans can be paid by invoice."))
             if not organization.verified_journalist:
+                if organization.individual:
+                    return self._error(_("Only verified users can pay by invoice."))
                 return self._error(_("Only verified organizations can pay by invoice."))
         elif payment_method != "card":
             return self._error(_("Choose a card or invoice to pay with."))

@@ -2532,6 +2532,9 @@ class TestPlanCheckout(ViewTestMixin):
 
         assert response.status_code == 302
         add_subscription.assert_not_called()
+        self.assert_message(
+            messages.ERROR, "Only verified organizations can pay by invoice."
+        )
 
     def test_an_enterprise_plan_offers_contact_in_place_of_checkout(
         self, rf, admin, organization, plan_price_factory
