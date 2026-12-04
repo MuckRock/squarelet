@@ -568,3 +568,7 @@ Start with `audit_subscriptions` when something looks wrong.
     believe it is sellable.
   - We could require that metadata to be entered in Stripe. Creating prices
     in the Django admin gives a better form for the required fields.
+
+---
+
+_Written with the help of Claude AI._
