@@ -2500,6 +2500,27 @@ class TestPlanCheckout(ViewTestMixin):
         assert b'value="invoice"' in annual.content
         assert b'value="invoice"' not in monthly.content
 
+    def test_an_unverified_organization_cannot_pay_by_invoice(
+        self, rf, admin, organization_factory, plan_price_factory, add_subscription
+    ):
+        organization = organization_factory(admins=[admin], verified_journalist=False)
+        plan = plan_price_factory(plan__name="Tier").plan
+        plan_price_factory(plan=plan, interval="annual", amount=100_000)
+
+        page = self.view_page(rf, admin, organization, plan, "annual").render()
+        response = self.subscribe(
+            rf,
+            admin,
+            organization,
+            plan,
+            "annual",
+            data={"payment_method": "invoice"},
+        )
+
+        assert b'value="invoice"' not in page.content
+        assert response.status_code == 302
+        add_subscription.assert_not_called()
+
     def test_an_enterprise_plan_offers_contact_in_place_of_checkout(
         self, rf, admin, organization, plan_price_factory
     ):
