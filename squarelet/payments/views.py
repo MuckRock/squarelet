@@ -928,7 +928,7 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
 
     def can_pay_by_invoice(self, price):
         """May the organization start this price unpaid, on invoiced billing?"""
-        return price.interval == "annual" and self.object.get_effective_verification()
+        return price.interval == "annual" and self.object.verified_journalist
 
     def _error(self, message):
         """Return the error as JSON for AJAX callers, else flash and redirect."""
@@ -980,7 +980,7 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
         if payment_method == "invoice":
             if price.interval != "annual":
                 return self._error(_("Only annual plans can be paid by invoice."))
-            if not organization.get_effective_verification():
+            if not organization.verified_journalist:
                 return self._error(_("Only verified organizations can pay by invoice."))
         elif payment_method != "card":
             return self._error(_("Choose a card or invoice to pay with."))

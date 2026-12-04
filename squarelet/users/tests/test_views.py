@@ -3238,6 +3238,32 @@ class TestUserRequestsView(ViewTestMixin):
 
 
 @pytest.mark.django_db()
+class TestPlanCheckout(ViewTestMixin):
+    """Buying a plan for a member's own account."""
+
+    view = views.PlanCheckout
+    url = "/users/{username}/plans/{plan_slug}/{interval}/"
+
+    @pytest.mark.parametrize("verified", [True, False])
+    def test_invoicing_is_offered_only_to_a_verified_individual(
+        self, rf, user_factory, plan_price_factory, verified
+    ):
+        user = user_factory()
+        user.individual_organization.verified_journalist = verified
+        user.individual_organization.save()
+        plan = plan_price_factory(
+            plan__name="Solo", plan__service=ServiceFactory()
+        ).plan
+        plan_price_factory(plan=plan, interval="annual", amount=10_000)
+
+        page = self.call_view(
+            rf, user, username=user.username, plan_slug=plan.slug, interval="annual"
+        ).render()
+
+        assert (b'value="invoice"' in page.content) == verified
+
+
+@pytest.mark.django_db()
 class TestPlans(ViewTestMixin):
     """The plans page for a member's own account."""
 
