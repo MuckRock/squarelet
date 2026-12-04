@@ -2500,6 +2500,42 @@ class TestPlanCheckout(ViewTestMixin):
         assert b'value="invoice"' in annual.content
         assert b'value="invoice"' not in monthly.content
 
+    @pytest.mark.parametrize("verified", [True, False])
+    def test_invoicing_is_offered_only_to_a_verified_organization(
+        self, rf, admin, organization_factory, plan_price_factory, verified
+    ):
+        organization = organization_factory(
+            admins=[admin], verified_journalist=verified
+        )
+        plan = plan_price_factory(plan__name="Tier").plan
+        plan_price_factory(plan=plan, interval="annual", amount=100_000)
+
+        page = self.view_page(rf, admin, organization, plan, "annual").render()
+
+        assert (b'value="invoice"' in page.content) == verified
+
+    def test_an_unverified_organization_cannot_pay_by_invoice(
+        self, rf, admin, organization_factory, plan_price_factory, add_subscription
+    ):
+        organization = organization_factory(admins=[admin], verified_journalist=False)
+        plan = plan_price_factory(plan__name="Tier").plan
+        plan_price_factory(plan=plan, interval="annual", amount=100_000)
+
+        response = self.subscribe(
+            rf,
+            admin,
+            organization,
+            plan,
+            "annual",
+            data={"payment_method": "invoice"},
+        )
+
+        assert response.status_code == 302
+        add_subscription.assert_not_called()
+        self.assert_message(
+            messages.ERROR, "Only verified organizations can pay by invoice."
+        )
+
     def test_an_enterprise_plan_offers_contact_in_place_of_checkout(
         self, rf, admin, organization, plan_price_factory
     ):

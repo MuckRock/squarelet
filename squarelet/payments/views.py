@@ -912,7 +912,7 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
             prorated=due_today is not None and due_today != price.amount_dollars,
             held=held,
             available=plan.has_available_slots(),
-            invoice_available=price.interval == "annual",
+            invoice_available=self.can_pay_by_invoice(price),
             invoice_joining=(
                 None
                 if held
@@ -925,6 +925,10 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
             card_form=CardForm(),
         )
         return context
+
+    def can_pay_by_invoice(self, price):
+        """May the organization start this price unpaid, on invoiced billing?"""
+        return price.interval == "annual" and self.object.verified_journalist
 
     def _error(self, message):
         """Return the error as JSON for AJAX callers, else flash and redirect."""
@@ -976,6 +980,10 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
         if payment_method == "invoice":
             if price.interval != "annual":
                 return self._error(_("Only annual plans can be paid by invoice."))
+            if not organization.verified_journalist:
+                if organization.individual:
+                    return self._error(_("Only verified users can pay by invoice."))
+                return self._error(_("Only verified organizations can pay by invoice."))
         elif payment_method != "card":
             return self._error(_("Choose a card or invoice to pay with."))
         elif organization.customer().default_payment_method_obj() is None:
