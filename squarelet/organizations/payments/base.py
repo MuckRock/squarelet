@@ -178,6 +178,22 @@ class ChargeService(ABC):
         Raises ValueError if the PaymentIntent has not succeeded.
         """
 
+    @abstractmethod
+    def retrieve_payment_intent(self, payment_intent_id):
+        """Retrieve an existing PaymentIntent by ID."""
+
+    @abstractmethod
+    def set_payment_intent_metadata(self, payment_intent_id, metadata):
+        """Merge keys into a PaymentIntent's metadata."""
+
+    @abstractmethod
+    def set_charge_metadata(self, charge_id, metadata):
+        """Merge keys into a charge's metadata."""
+
+    @abstractmethod
+    def set_refund_metadata(self, refund_id, metadata):
+        """Merge keys into a refund's metadata."""
+
 
 class InvoiceService(ABC):
     """Manages Stripe Invoice objects."""

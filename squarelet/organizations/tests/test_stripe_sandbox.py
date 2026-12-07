@@ -29,7 +29,13 @@ import pytest
 import stripe
 
 # Squarelet
-from squarelet.organizations.models import PlanPrice, Subscription, SubscriptionItem
+from squarelet.organizations import tasks
+from squarelet.organizations.models import (
+    Charge,
+    PlanPrice,
+    Subscription,
+    SubscriptionItem,
+)
 from squarelet.organizations.models.payment import _proration_for
 from squarelet.organizations.payments.exceptions import SubscriptionError
 
@@ -682,3 +688,50 @@ class TestTheBackfillCommand:
         for line in (first, second):
             line.refresh_from_db()
             assert line.stripe_item_id.startswith("si_")
+
+
+class TestReportingLabels:
+    """The accountant's payout report reads these off the PaymentIntent."""
+
+    def test_a_membership_payment_is_labelled(
+        self, organization_factory, plan_factory, sandbox, mocker
+    ):
+        mocker.patch("squarelet.organizations.tasks.download_receipt_pdf.delay")
+        organization = organization_factory()
+        with_card(organization, sandbox)
+        item = start(organization, paid_plan(plan_factory, sandbox), sandbox)
+        subscription = stripe.Subscription.retrieve(item.subscription.subscription_id)
+        (payment,) = stripe.InvoicePayment.list(
+            invoice=subscription.latest_invoice
+        ).data
+        intent = stripe.PaymentIntent.retrieve(payment.payment.payment_intent)
+        charge = stripe.Charge.retrieve(intent.latest_charge)
+
+        tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+            charge.to_dict()
+        )
+
+        intent = stripe.PaymentIntent.retrieve(charge.payment_intent)
+        assert intent.metadata["category"] == "Membership Classic"
+        assert intent.metadata["frequency"] == "monthly"
+
+    def test_a_refund_takes_the_labels_of_its_payment(
+        self, organization_factory, sandbox
+    ):
+        organization = organization_factory()
+        with_card(organization, sandbox)
+        charge = Charge.objects.make_charge(
+            organization=organization,
+            token=None,
+            amount=1_000,
+            fee_amount=0,
+            description="Sandbox request fee",
+            metadata={"action": "Request Fee"},
+        )
+        refund = stripe.Refund.create(charge=charge.charge_id)
+
+        tasks.handle_refund_created(refund.to_dict())
+
+        metadata = stripe.Refund.retrieve(refund.id).metadata
+        assert metadata["category"] == "Request fees"
+        assert metadata["frequency"] == "one off"
