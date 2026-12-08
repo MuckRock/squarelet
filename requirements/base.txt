@@ -18,8 +18,6 @@ asgiref==3.11.1
     #   django-allauth
 asttokens==2.0.5
     # via stack-data
-backcall==0.1.0
-    # via ipython
 bcrypt==3.1.4
     # via -r requirements/base.in
 billiard==4.2.1
@@ -122,7 +120,7 @@ django-crispy-forms==1.13.0
     # via -r requirements/base.in
 django-debug-toolbar==4.3.0
     # via -r requirements/base.in
-django-email-bandit==1.5
+django-email-bandit==1.6
     # via -r requirements/base.in
 django-environ==0.4.4
     # via -r requirements/base.in
@@ -179,9 +177,9 @@ idna==3.20
     # via requests
 inflection==0.5.1
     # via -r requirements/base.in
-ipdb==0.13.9
+ipdb==0.13.13
     # via -r requirements/base.in
-ipython==8.10.0
+ipython==8.39.0
     # via ipdb
 jedi==0.18.1
     # via ipython
@@ -211,15 +209,13 @@ parso==0.8.3
     # via jedi
 pexpect==4.6.0
     # via ipython
-pickleshare==0.7.5
-    # via ipython
 pillow==13.0.0
     # via
     #   -r requirements/base.in
     #   weasyprint
 premailer==3.0.0
     # via django-premailer
-prompt-toolkit==3.0.30
+prompt-toolkit==3.0.53
     # via
     #   click-repl
     #   ipython
@@ -229,7 +225,7 @@ ptyprocess==0.6.0
     # via pexpect
 pure-eval==0.2.2
     # via stack-data
-pycparser==2.18
+pycparser==2.23
     # via cffi
 pycryptodome==3.23.0
     # via -r requirements/base.in
@@ -309,9 +305,7 @@ tinycss2==1.5.1
     #   weasyprint
 tinyhtml5==2.1.0
     # via weasyprint
-toml==0.10.2
-    # via ipdb
-traitlets==5.3.0
+traitlets==5.16.1
     # via
     #   ipython
     #   matplotlib-inline
@@ -348,6 +342,3 @@ zenpy==2.0.56
     # via -r requirements/base.in
 zopfli==0.4.3
     # via fonttools
-
-# The following packages are considered to be unsafe in a requirements file:
-# setuptools
