@@ -4,5 +4,3 @@ include = squarelet/*
 omit = 
     */migrations/*
     */tests/*
-plugins =
-#    django_coverage_plugin

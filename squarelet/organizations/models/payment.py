@@ -254,9 +254,9 @@ class Customer(models.Model):
         cache is cleared automatically by ``save_payment_cache``
         and ``clear_payment_cache``.
         """
-        sentinel = object()
-        cached = getattr(self, "_default_pm_cache", sentinel)
-        if cached is not sentinel:
+        missing = object()
+        cached = getattr(self, "_default_pm_cache", missing)
+        if cached is not missing:
             return cached
         result = self.payment_methods.filter(is_default=True).first()
         self._default_pm_cache = result
