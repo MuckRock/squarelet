@@ -145,7 +145,8 @@ def end_comps(today):
 def _resolve_invoice_details(charge_data):
     """Look up invoice info for a charge via InvoicePayment.list.
 
-    Returns (invoice_id, invoice_line, plan_name, action, description).
+    Returns (invoice, invoice_line, plan_name, action, description), the
+    invoice as a dict.
     invoice_line["plan"] was removed in Stripe API 2025-03-31.basil;
     plan/price info is now at invoice_line["pricing"]["price_details"].
     """
@@ -163,6 +164,8 @@ def _resolve_invoice_details(charge_data):
         return None, None, None, None, charge_data["description"]
 
     invoice = invoice_service.retrieve(invoice_id)
+    # Stripe objects refuse `.get()`, which absent invoice fields need.
+    invoice = invoice.to_dict() if hasattr(invoice, "to_dict") else invoice
     try:
         invoice_line = invoice["lines"]["data"][0]
         price_details = invoice_line["pricing"]["price_details"]
@@ -170,26 +173,22 @@ def _resolve_invoice_details(charge_data):
             price_details["product"]
         )["name"]
         return (
-            invoice_id,
+            invoice,
             invoice_line,
             plan_name,
             "Subscription Payment",
             f"Subscription Payment for {plan_name} plan",
         )
     except (TypeError, IndexError, KeyError):
-        return invoice_id, None, None, None, charge_data["description"]
+        return invoice, None, None, None, charge_data["description"]
 
 
-def _set_membership_metadata(charge_data, invoice_id):
+def _set_membership_metadata(charge_data, invoice):
     """Label a subscription invoice's payment for the accountant's reports.
 
     Stripe copies no metadata onto the PaymentIntent an invoice creates, and
     the payout report reads the PaymentIntent's.
     """
-    provider = get_payment_provider()
-    invoice = provider.get_invoice_service().retrieve(invoice_id)
-    # Stripe objects refuse `.get()`, which absent invoice fields need.
-    invoice = invoice.to_dict() if hasattr(invoice, "to_dict") else invoice
     prices = PlanPrice.objects.filter(
         stripe_price_id__in=invoice_price_ids(invoice)
     ).select_related("plan__service")
@@ -206,11 +205,11 @@ def _set_membership_metadata(charge_data, invoice_id):
         logger.warning(
             "[CHARGE-METADATA] Invoice %s bills no Squarelet plan; charge %s "
             "has no category",
-            invoice_id,
+            invoice["id"],
             charge_data["id"],
         )
         return {}
-    charge_service = provider.get_charge_service()
+    charge_service = get_payment_provider().get_charge_service()
     try:
         charge_service.set_payment_intent_metadata(
             charge_data["payment_intent"], metadata
@@ -244,33 +243,25 @@ def handle_charge_succeeded(self, charge_data):
         # from MuckRock - no need to log those here
         return
 
-    invoice_id, invoice_line, plan_name, action, description = _resolve_invoice_details(
+    invoice, invoice_line, plan_name, action, description = _resolve_invoice_details(
         charge_data
     )
 
     # do not send receipts for MuckRock donations and crowdfunds
     if (
-        invoice_id
+        invoice
         and invoice_line
         and invoice_line["pricing"]["price_details"]["price"]
         .lower()
         .startswith(("donate", "crowdfund"))
     ):
         return
-    if not invoice_id and charge_data["metadata"].get("action", "").lower() in [
+    if not invoice and charge_data["metadata"].get("action", "").lower() in [
         "donation",
         "crowdfund-payment",
         "crowdfund payment",
     ]:
         return
-
-    metadata = charge_data["metadata"]
-    if invoice_id:
-        metadata.update(_set_membership_metadata(charge_data, invoice_id))
-    if plan_name is not None:
-        metadata["plan"] = plan_name
-    if action is not None:
-        metadata["action"] = action
 
     try:
         organization = Organization.objects.get(
@@ -287,6 +278,14 @@ def handle_charge_succeeded(self, charge_data):
             )
             return
         raise
+
+    metadata = charge_data["metadata"]
+    if invoice:
+        metadata.update(_set_membership_metadata(charge_data, invoice))
+    if plan_name is not None:
+        metadata["plan"] = plan_name
+    if action is not None:
+        metadata["action"] = action
 
     charge, _ = Charge.objects.get_or_create(
         charge_id=charge_data["id"],

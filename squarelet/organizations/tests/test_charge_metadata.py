@@ -13,7 +13,7 @@ from squarelet.organizations.charge_metadata import (
     membership_metadata,
     one_off_metadata,
 )
-from squarelet.organizations.models import Charge
+from squarelet.organizations.models import Charge, Organization
 from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG
 from squarelet.organizations.tests.factories import (
     OrganizationFactory,
@@ -125,37 +125,59 @@ def invoice_charge(customer_id):
     }
 
 
-@pytest.mark.django_db()
-class TestHandleChargeSucceededLabelsMemberships:
-    def test_the_invoice_payment_gets_its_plan_category(self, provider, mocker):
-        mocker.patch("squarelet.organizations.tasks.download_receipt_pdf.delay")
-        price = PlanPriceFactory(
-            plan=PlanFactory(service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG)),
-            interval="annual",
-        )
-        organization = OrganizationFactory(customer__customer_id="cus_label")
-        provider.get_invoice_service().find_by_payment_intent.return_value = "in_1"
-        invoice = {
-            "id": "in_1",
-            "parent": None,
-            "lines": {
-                "data": [
-                    {
-                        "pricing": {
-                            "price_details": {
-                                "price": price.stripe_price_id,
-                                "product": "prod_1",
-                            }
+def bill(provider, price, subscription_id=None):
+    """Have Stripe report `price` billed on an invoice paid by the charge."""
+    parent = (
+        {
+            "type": "subscription_details",
+            "subscription_details": {"subscription": subscription_id},
+        }
+        if subscription_id
+        else None
+    )
+    invoice = {
+        "id": "in_1",
+        "parent": parent,
+        "lines": {
+            "data": [
+                {
+                    "pricing": {
+                        "price_details": {
+                            "price": price.stripe_price_id,
+                            "product": "prod_1",
                         }
                     }
-                ]
-            },
-        }
-        # Stripe's own object, which refuses `.get()`.
-        provider.get_invoice_service().retrieve.return_value = (
-            stripe.Invoice.construct_from(invoice, "sk_test")
-        )
-        provider.get_plan_service().retrieve_product.return_value = {"name": "Plan"}
+                }
+            ]
+        },
+    }
+    provider.get_invoice_service().find_by_payment_intent.return_value = "in_1"
+    # Stripe's own object, which refuses `.get()`.
+    provider.get_invoice_service().retrieve.return_value = (
+        stripe.Invoice.construct_from(invoice, "sk_test")
+    )
+    provider.get_plan_service().retrieve_product.return_value = {"name": "Plan"}
+
+
+@pytest.fixture
+def sunlight_annual():
+    return PlanPriceFactory(
+        plan=PlanFactory(service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG)),
+        interval="annual",
+    )
+
+
+@pytest.mark.django_db()
+class TestHandleChargeSucceededLabelsMemberships:
+    @pytest.fixture(autouse=True)
+    def no_receipts(self, mocker):
+        mocker.patch("squarelet.organizations.tasks.download_receipt_pdf.delay")
+
+    def test_the_invoice_payment_gets_its_plan_category(
+        self, provider, sunlight_annual
+    ):
+        organization = OrganizationFactory(customer__customer_id="cus_label")
+        bill(provider, sunlight_annual)
 
         tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
             invoice_charge("cus_label")
@@ -169,6 +191,29 @@ class TestHandleChargeSucceededLabelsMemberships:
         charges.set_charge_metadata.assert_called_once_with("ch_invoice", labels)
         charge = Charge.objects.get(charge_id="ch_invoice", organization=organization)
         assert charge.metadata["category"] == "Membership Sunlight"
+
+    def test_the_invoice_is_fetched_once(self, provider, sunlight_annual):
+        OrganizationFactory(customer__customer_id="cus_label")
+        bill(provider, sunlight_annual)
+
+        tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+            invoice_charge("cus_label")
+        )
+
+        provider.get_invoice_service().retrieve.assert_called_once_with("in_1")
+
+    def test_nothing_is_written_while_the_organization_is_unknown(
+        self, provider, sunlight_annual
+    ):
+        """The task retries then, and would repeat every Stripe write."""
+        bill(provider, sunlight_annual)
+
+        with pytest.raises(Organization.DoesNotExist):
+            tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+                invoice_charge("cus_unknown")
+            )
+
+        provider.get_charge_service().set_payment_intent_metadata.assert_not_called()
 
 
 class TestHandleRefundCreated:
