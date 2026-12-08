@@ -116,9 +116,7 @@ click-repl==0.2.0
     #   -r requirements/base.txt
     #   celery
 coverage==7.18.0
-    # via
-    #   -r requirements/local.in
-    #   django-coverage-plugin
+    # via -r requirements/local.in
 cryptography==50.0.0
     # via
     #   -r requirements/base.txt
@@ -186,8 +184,6 @@ django-choices==1.7.2
     # via -r requirements/base.txt
 django-cors-headers==3.10.1
     # via -r requirements/base.txt
-django-coverage-plugin==1.6.0
-    # via -r requirements/local.in
 django-crispy-forms==1.13.0
     # via -r requirements/base.txt
 django-debug-toolbar==4.3.0
@@ -542,7 +538,6 @@ six==1.16.0
     #   click-repl
     #   django-autocomplete-light
     #   django-choices
-    #   django-coverage-plugin
     #   django-environ
     #   furl
     #   orderedmultidict
