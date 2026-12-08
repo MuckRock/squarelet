@@ -21,7 +21,6 @@ django-model-utils
 django-oidc-provider
 django-premailer
 django-redis
-django-request-token
 django-reversion
 django-robots
 django-sesame
