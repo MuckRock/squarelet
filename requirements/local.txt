@@ -309,7 +309,7 @@ kombu==5.4.2
     # via
     #   -r requirements/base.txt
     #   celery
-levenshtein==0.25.1
+levenshtein==0.27.5
     # via
     #   -r requirements/base.txt
     #   python-levenshtein
@@ -409,9 +409,9 @@ prompt-toolkit==3.0.30
     #   -r requirements/base.txt
     #   click-repl
     #   ipython
-psycopg2==2.9.6
+psycopg2==2.9.13
     # via -r requirements/base.txt
-psycopg2-binary==2.9.3
+psycopg2-binary==2.9.13
     # via
     #   -r requirements/base.txt
     #   django-request-token
@@ -503,7 +503,7 @@ python-dateutil==2.9.0.post0
     #   faker
     #   freezegun
     #   zenpy
-python-levenshtein==0.25.1
+python-levenshtein==0.27.5
     # via -r requirements/base.txt
 python-slugify==1.2.5
     # via -r requirements/base.txt
