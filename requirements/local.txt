@@ -263,7 +263,7 @@ fonttools[woff]==4.62.0
     # via
     #   -r requirements/base.txt
     #   weasyprint
-freezegun==1.1.0
+freezegun==1.5.5
     # via pytest-freezegun
 furl==2.1.3
     # via -r requirements/base.txt
