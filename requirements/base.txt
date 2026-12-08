@@ -87,7 +87,6 @@ django==5.2.18
     #   -r requirements/base.in
     #   django-activity-stream
     #   django-allauth
-    #   django-choices
     #   django-cors-headers
     #   django-debug-toolbar
     #   django-environ
@@ -111,8 +110,6 @@ django-allauth[mfa,socialaccount]==65.19.1
 django-autocomplete-light==3.8.2
     # via -r requirements/base.in
 django-autoslug==1.9.8
-    # via -r requirements/base.in
-django-choices==1.7.2
     # via -r requirements/base.in
 django-cors-headers==3.10.1
     # via -r requirements/base.in
@@ -258,8 +255,6 @@ qrcode==8.0
     # via django-allauth
 rapidfuzz==3.14.7
     # via levenshtein
-rcssmin==1.3.0
-    # via -r requirements/base.in
 redis==4.1.0
     # via
     #   -r requirements/base.in
@@ -281,7 +276,6 @@ six==1.16.0
     #   bcrypt
     #   click-repl
     #   django-autocomplete-light
-    #   django-choices
     #   django-environ
     #   furl
     #   orderedmultidict

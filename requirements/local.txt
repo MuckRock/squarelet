@@ -155,7 +155,6 @@ django==5.2.18
     #   -r requirements/base.txt
     #   django-activity-stream
     #   django-allauth
-    #   django-choices
     #   django-cors-headers
     #   django-debug-toolbar
     #   django-environ
@@ -179,8 +178,6 @@ django-allauth[mfa,socialaccount]==65.19.1
 django-autocomplete-light==3.8.2
     # via -r requirements/base.txt
 django-autoslug==1.9.8
-    # via -r requirements/base.txt
-django-choices==1.7.2
     # via -r requirements/base.txt
 django-cors-headers==3.10.1
     # via -r requirements/base.txt
@@ -249,8 +246,6 @@ fido2==2.2.1
     #   django-allauth
 filelock==4.3.3
     # via cachecontrol
-flake8==3.5.0
-    # via -r requirements/local.in
 fonttools[woff]==4.62.0
     # via
     #   -r requirements/base.txt
@@ -282,7 +277,9 @@ ipython==8.39.0
     #   -r requirements/base.txt
     #   ipdb
 isort==7.0.0
-    # via pylint
+    # via
+    #   -r requirements/local.in
+    #   pylint
 jedi==0.18.1
     # via
     #   -r requirements/base.txt
@@ -321,9 +318,7 @@ matplotlib-inline==0.1.3
     #   -r requirements/base.txt
     #   ipython
 mccabe==0.6.1
-    # via
-    #   flake8
-    #   pylint
+    # via pylint
 mdurl==0.1.2
     # via markdown-it-py
 more-itertools==10.8.0
@@ -406,8 +401,6 @@ pure-eval==0.2.2
     #   stack-data
 py-serializable==1.1.2
     # via cyclonedx-python-lib
-pycodestyle==2.3.1
-    # via flake8
 pycparser==2.23
     # via
     #   -r requirements/base.txt
@@ -418,8 +411,6 @@ pydyf==0.12.1
     # via
     #   -r requirements/base.txt
     #   weasyprint
-pyflakes==1.6.0
-    # via flake8
 pygments==2.21.0
     # via
     #   -r requirements/base.txt
@@ -502,8 +493,6 @@ rapidfuzz==3.14.7
     # via
     #   -r requirements/base.txt
     #   levenshtein
-rcssmin==1.3.0
-    # via -r requirements/base.txt
 redis==4.1.0
     # via
     #   -r requirements/base.txt
@@ -537,7 +526,6 @@ six==1.16.0
     #   bcrypt
     #   click-repl
     #   django-autocomplete-light
-    #   django-choices
     #   django-environ
     #   furl
     #   orderedmultidict
