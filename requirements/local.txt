@@ -258,7 +258,7 @@ fido2==2.2.1
     # via
     #   -r requirements/base.txt
     #   django-allauth
-filelock==3.20.3
+filelock==4.3.3
     # via cachecontrol
 flake8==3.5.0
     # via -r requirements/local.in
