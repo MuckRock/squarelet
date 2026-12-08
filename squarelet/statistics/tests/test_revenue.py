@@ -76,6 +76,30 @@ def test_an_annual_plan_counts_at_a_twelfth(professional):
     assert row(report, "2026-09")["mrr_end"] == 100
 
 
+def test_an_annual_tiered_price_counts_at_a_twelfth():
+    PlanFactory(
+        name="Sunlight Premium (Annual)",
+        slug="sunlight-premium-annual",
+        base_price=4000,
+        minimum_users=5,
+        price_per_user=120,
+        annual=True,
+    )
+
+    report = revenue_report(
+        [
+            stripe_sub(
+                "squarelet_plan_sunlight-premium-annual",
+                None,
+                (2026, 1, 15),
+                interval="year",
+            )
+        ]
+    )
+
+    assert row(report, "2026-09")["mrr_end"] == pytest.approx(333.33)
+
+
 def test_quantity_multiplies_the_price(professional):
     report = revenue_report([stripe_sub(professional, 1000, (2026, 1, 15), quantity=3)])
 
