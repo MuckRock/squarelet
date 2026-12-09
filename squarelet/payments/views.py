@@ -34,7 +34,6 @@ from squarelet.core.mixins import AdminLinkMixin
 from squarelet.core.utils import format_stripe_error, new_action
 from squarelet.organizations.models import Charge, Organization, Plan, PlanPrice
 from squarelet.organizations.models.payment import ReceiptEmail, SubscriptionItem
-from squarelet.organizations.payments.base import PaymentActionRequired
 from squarelet.organizations.payments.exceptions import NotForSale, SubscriptionError
 from squarelet.organizations.plan_mapping import resolve_target, tier_of
 from squarelet.organizations.tasks import add_to_waitlist
@@ -997,19 +996,6 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
                 payment_method=payment_method,
                 nonprofit=price.label == "nonprofit",
                 interval=price.interval,
-            )
-        except PaymentActionRequired as exc:
-            if self._is_ajax():
-                return JsonResponse(
-                    {
-                        "client_secret": exc.client_secret,
-                        "payment_intent_id": exc.payment_intent_id,
-                        "redirect": redirect_url,
-                    },
-                    status=402,
-                )
-            return self._error(
-                _("Your card requires additional authentication. Please try again.")
             )
         except NotForSale as exc:
             logger.error("Checkout refused a plan not for sale: %s", exc)
