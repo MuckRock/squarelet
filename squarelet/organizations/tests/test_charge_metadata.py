@@ -1,6 +1,9 @@
 # A fixture and the parameter that receives it necessarily share a name.
 # pylint: disable=redefined-outer-name
 
+# Django
+from celery.exceptions import Retry
+
 # Third Party
 import pytest
 import stripe
@@ -214,6 +217,44 @@ class TestHandleChargeSucceededLabelsMemberships:
             )
 
         provider.get_charge_service().set_payment_intent_metadata.assert_not_called()
+
+
+@pytest.mark.django_db()
+class TestAPaymentBeforeItsSubscriptionIsSaved:
+    """Stripe pays a new subscription's first invoice before our row commits."""
+
+    @pytest.fixture(autouse=True)
+    def no_receipts(self, mocker):
+        mocker.patch("squarelet.organizations.tasks.download_receipt_pdf.delay")
+
+    def test_the_labels_wait_for_the_subscription(self, provider, sunlight_annual):
+        OrganizationFactory(customer__customer_id="cus_label")
+        bill(provider, sunlight_annual, subscription_id="sub_unsaved")
+
+        with pytest.raises(Retry):
+            tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+                invoice_charge("cus_label")
+            )
+
+        provider.get_charge_service().set_payment_intent_metadata.assert_not_called()
+
+    def test_the_last_attempt_labels_from_the_price(
+        self, provider, sunlight_annual, mocker
+    ):
+        """A subscription made in Stripe's dashboard never reaches us."""
+        mocker.patch.object(tasks.handle_charge_succeeded, "max_retries", 0)
+        OrganizationFactory(customer__customer_id="cus_label")
+        bill(provider, sunlight_annual, subscription_id="sub_dashboard")
+
+        tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+            invoice_charge("cus_label")
+        )
+
+        labels = {"category": "Membership Sunlight", "frequency": "annually"}
+        charges = provider.get_charge_service()
+        charges.set_payment_intent_metadata.assert_called_once_with(
+            "pi_invoice", labels
+        )
 
 
 class TestHandleRefundCreated:

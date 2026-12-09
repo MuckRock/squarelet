@@ -183,7 +183,7 @@ def _resolve_invoice_details(charge_data):
         return invoice, None, None, None, charge_data["description"]
 
 
-def _set_membership_metadata(charge_data, invoice):
+def _set_membership_metadata(task, charge_data, invoice):
     """Label a subscription invoice's payment for the accountant's reports.
 
     Stripe copies no metadata onto the PaymentIntent an invoice creates, and
@@ -200,6 +200,15 @@ def _set_membership_metadata(charge_data, invoice):
         if subscription_id
         else None
     )
+    if (
+        subscription_id
+        and subscription is None
+        and task.request.retries < task.max_retries
+    ):
+        # Stripe pays a new subscription's first invoice inside the request
+        # that saves our row, so it may not be committed yet; without it a
+        # one-off purchase would be labelled with its price's interval.
+        raise task.retry(countdown=30)
     metadata = membership_metadata(list(prices), subscription)
     if not metadata:
         logger.warning(
@@ -281,7 +290,7 @@ def handle_charge_succeeded(self, charge_data):
 
     metadata = charge_data["metadata"]
     if invoice:
-        metadata.update(_set_membership_metadata(charge_data, invoice))
+        metadata.update(_set_membership_metadata(self, charge_data, invoice))
     if plan_name is not None:
         metadata["plan"] = plan_name
     if action is not None:
