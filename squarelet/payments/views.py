@@ -9,6 +9,7 @@ from django.db.models import Prefetch, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
+from django.utils.formats import date_format
 from django.utils.http import urlencode
 from django.utils.timezone import localtime
 from django.utils.translation import gettext_lazy as _
@@ -737,7 +738,9 @@ class BaseExtendSubscription(SubscriptionObjectMixin, UpdateView):
                     line.plan.name for line in subscription.items.select_related("plan")
                 ),
             )
-            messages.success(self.request, _(f"Extended.  It now ends on {ends}."))
+            messages.success(
+                self.request, _(f"Extended. It now ends on {date_format(ends)}.")
+            )
         return redirect(self.reverse_subject("subscriptions"))
 
 
