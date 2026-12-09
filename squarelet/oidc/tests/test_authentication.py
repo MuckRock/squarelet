@@ -16,6 +16,13 @@ def bearer_request(token):
 
 @pytest.mark.django_db()
 class TestOidcOauth2Authentication:
+    def test_client_credentials_token_authenticates_as_anonymous_user(self):
+        token = create_token(user=None, client=ClientFactory(), scope=[])
+        token.save()
+        user, auth = OidcOauth2Authentication().authenticate(bearer_request(token))
+        assert user.is_anonymous
+        assert auth == token
+
     def test_loads_client_with_token(self, django_assert_num_queries):
         token = create_token(user=None, client=ClientFactory(), scope=["read_user"])
         token.save()
