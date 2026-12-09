@@ -25,6 +25,12 @@ from squarelet.core.models import Interval
 from squarelet.core.utils import get_stripe_dashboard_url, is_production_env
 from squarelet.oidc.middleware import send_cache_invalidations
 from squarelet.organizations import wix
+from squarelet.organizations.charge_metadata import (
+    invoice_price_ids,
+    invoice_subscription_id,
+    membership_metadata,
+    reporting_metadata,
+)
 from squarelet.organizations.models.invoice import Invoice
 from squarelet.organizations.models.organization import Organization
 from squarelet.organizations.models.payment import (
@@ -33,6 +39,7 @@ from squarelet.organizations.models.payment import (
     EntitlementGrant,
     PaymentMethod,
     Plan,
+    PlanPrice,
     Subscription,
     SubscriptionItem,
 )
@@ -135,10 +142,16 @@ def end_comps(today):
     return org_ids
 
 
+# MuckRock's own payments on the shared account, which Squarelet neither
+# records nor labels.
+DONATION_ACTIONS = ("donation", "crowdfund-payment", "crowdfund payment")
+
+
 def _resolve_invoice_details(charge_data):
     """Look up invoice info for a charge via InvoicePayment.list.
 
-    Returns (invoice_id, invoice_line, plan_name, action, description).
+    Returns (invoice, invoice_line, plan_name, action, description), the
+    invoice as a dict.
     invoice_line["plan"] was removed in Stripe API 2025-03-31.basil;
     plan/price info is now at invoice_line["pricing"]["price_details"].
     """
@@ -156,6 +169,8 @@ def _resolve_invoice_details(charge_data):
         return None, None, None, None, charge_data["description"]
 
     invoice = invoice_service.retrieve(invoice_id)
+    # Stripe objects refuse `.get()`, which absent invoice fields need.
+    invoice = invoice.to_dict() if hasattr(invoice, "to_dict") else invoice
     try:
         invoice_line = invoice["lines"]["data"][0]
         price_details = invoice_line["pricing"]["price_details"]
@@ -163,14 +178,68 @@ def _resolve_invoice_details(charge_data):
             price_details["product"]
         )["name"]
         return (
-            invoice_id,
+            invoice,
             invoice_line,
             plan_name,
             "Subscription Payment",
             f"Subscription Payment for {plan_name} plan",
         )
     except (TypeError, IndexError, KeyError):
-        return invoice_id, None, None, None, charge_data["description"]
+        return invoice, None, None, None, charge_data["description"]
+
+
+def _set_membership_metadata(task, charge_data, invoice):
+    """Label a subscription invoice's payment for the accountant's reports.
+
+    Stripe copies no metadata onto the PaymentIntent an invoice creates, and
+    the payout report reads the PaymentIntent's.
+    """
+    prices = PlanPrice.objects.filter(
+        stripe_price_id__in=invoice_price_ids(invoice)
+    ).select_related("plan__service")
+    subscription_id = invoice_subscription_id(invoice)
+    subscription = (
+        Subscription.objects.filter(subscription_id=subscription_id)
+        .prefetch_related("items__plan__service")
+        .first()
+        if subscription_id
+        else None
+    )
+    if (
+        subscription_id
+        and subscription is None
+        and task.request.retries < task.max_retries
+    ):
+        # Stripe pays a new subscription's first invoice inside the request
+        # that saves our row, so it may not be committed yet; without it a
+        # one-off purchase would be labelled with its price's interval.
+        raise task.retry(countdown=30)
+    metadata = membership_metadata(list(prices), subscription)
+    if not metadata:
+        logger.warning(
+            "[CHARGE-METADATA] Invoice %s bills no Squarelet plan; charge %s "
+            "has no category",
+            invoice["id"],
+            charge_data["id"],
+        )
+        return {}
+    charge_service = get_payment_provider().get_charge_service()
+    try:
+        charge_service.set_payment_intent_metadata(
+            charge_data["payment_intent"], metadata
+        )
+        charge_service.set_charge_metadata(charge_data["id"], metadata)
+    except stripe.RateLimitError:
+        raise
+    except stripe.StripeError as exc:
+        logger.warning(
+            "[CHARGE-METADATA] Failed to set metadata on charge %s: %s",
+            charge_data["id"],
+            exc,
+        )
+        # Recording labels Stripe lacks would hide the gap in the report.
+        return {}
+    return metadata
 
 
 @shared_task(
@@ -192,31 +261,24 @@ def handle_charge_succeeded(self, charge_data):
         # from MuckRock - no need to log those here
         return
 
-    invoice_id, invoice_line, plan_name, action, description = _resolve_invoice_details(
+    invoice, invoice_line, plan_name, action, description = _resolve_invoice_details(
         charge_data
     )
 
     # do not send receipts for MuckRock donations and crowdfunds
     if (
-        invoice_id
+        invoice
         and invoice_line
         and invoice_line["pricing"]["price_details"]["price"]
         .lower()
         .startswith(("donate", "crowdfund"))
     ):
         return
-    if not invoice_id and charge_data["metadata"].get("action", "").lower() in [
-        "donation",
-        "crowdfund-payment",
-        "crowdfund payment",
-    ]:
+    if (
+        not invoice
+        and charge_data["metadata"].get("action", "").lower() in DONATION_ACTIONS
+    ):
         return
-
-    metadata = charge_data["metadata"]
-    if plan_name is not None:
-        metadata["plan"] = plan_name
-    if action is not None:
-        metadata["action"] = action
 
     try:
         organization = Organization.objects.get(
@@ -233,6 +295,14 @@ def handle_charge_succeeded(self, charge_data):
             )
             return
         raise
+
+    metadata = charge_data["metadata"]
+    if invoice:
+        metadata.update(_set_membership_metadata(self, charge_data, invoice))
+    if plan_name is not None:
+        metadata["plan"] = plan_name
+    if action is not None:
+        metadata["action"] = action
 
     charge, _ = Charge.objects.get_or_create(
         charge_id=charge_data["id"],
@@ -251,6 +321,40 @@ def handle_charge_succeeded(self, charge_data):
     receipt_url = charge_data.get("receipt_url")
     if receipt_url and not charge.receipt_pdf:
         download_receipt_pdf.delay(charge.pk, receipt_url)
+
+
+@shared_task(
+    name="squarelet.organizations.tasks.handle_refund_created",
+    autoretry_for=(stripe.RateLimitError,),
+    max_retries=5,
+    retry_backoff=True,
+)
+def handle_refund_created(refund_data):
+    """Give a refund the category and frequency of the payment it refunds."""
+    charge_service = get_payment_provider().get_charge_service()
+    if refund_data.get("payment_intent"):
+        payment = charge_service.retrieve_payment_intent(refund_data["payment_intent"])
+    else:
+        payment = charge_service.retrieve(refund_data["charge"])
+    metadata = reporting_metadata(payment["metadata"])
+    if not metadata:
+        action = (payment["metadata"] or {}).get("action", "").lower()
+        log = logger.info if action in DONATION_ACTIONS else logger.warning
+        log(
+            "[CHARGE-METADATA] Refund %s: its payment has no category",
+            refund_data["id"],
+        )
+        return
+    try:
+        charge_service.set_refund_metadata(refund_data["id"], metadata)
+    except stripe.RateLimitError:
+        raise
+    except stripe.StripeError as exc:
+        logger.warning(
+            "[CHARGE-METADATA] Failed to set metadata on refund %s: %s",
+            refund_data["id"],
+            exc,
+        )
 
 
 _IMG_TAG_RE = re.compile(rb"<img\b[^>]*>", re.IGNORECASE)

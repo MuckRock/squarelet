@@ -139,6 +139,34 @@ class TestChargeQuerySet:
         assert metadata["organization"] == org.name
 
     @pytest.mark.django_db()
+    @pytest.mark.parametrize(
+        "action, category",
+        [("Request Fee", "Request fees"), ("Request Purchase", "Request charges")],
+    )
+    def test_make_charge_labels_the_charge_for_reporting(
+        self, mocker, action, category
+    ):
+        """The accountant's payout report reads these off the PaymentIntent."""
+        org = OrganizationFactory(customer__customer_id="cus_label")
+        self._mock_customer_with_card(mocker)
+        _, mock_provider = self._mock_provider_charge(mocker, "ch_label")
+        mock_charge_create = mock_provider.get_charge_service.return_value.create
+
+        charge = Charge.objects.make_charge(
+            organization=org,
+            token=None,
+            amount=1000,
+            fee_amount=0,
+            description="Label test",
+            metadata={"action": action},
+        )
+
+        metadata = mock_charge_create.call_args[1]["metadata"]
+        assert metadata["category"] == category
+        assert metadata["frequency"] == "one off"
+        assert charge.metadata["category"] == category
+
+    @pytest.mark.django_db()
     def test_make_charge_uses_idempotency_key(self, mocker):
         """Test idempotency key is UUID"""
         org = OrganizationFactory(customer__customer_id="cus_idem")
@@ -379,6 +407,23 @@ class TestConfirmPaymentIntent:
         assert charge.charge_id == "ch_confirmed"
         assert charge.amount == 2000
         assert charge.organization == org
+
+    @pytest.mark.django_db()
+    def test_confirm_records_the_reporting_labels(self, mocker):
+        """The local record matches what make_charge put on the PaymentIntent."""
+        self._mock_provider_confirm(mocker, "ch_confirmed_label")
+
+        charge = Charge.objects.confirm_payment_intent(
+            payment_intent_id="pi_123",
+            organization=OrganizationFactory(),
+            amount=2000,
+            fee_amount=0,
+            description="Test confirm",
+            metadata={"action": "Request Fee"},
+        )
+
+        assert charge.metadata["category"] == "Request fees"
+        assert charge.metadata["frequency"] == "one off"
 
     @pytest.mark.django_db()
     def test_confirm_detaches_temp_pm_when_not_saving_card(self, mocker):

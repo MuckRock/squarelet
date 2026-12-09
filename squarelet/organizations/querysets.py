@@ -16,6 +16,7 @@ import stripe
 from fuzzywuzzy import fuzz, process
 
 # Squarelet
+from squarelet.organizations.charge_metadata import one_off_metadata
 from squarelet.organizations.choices import ChangeLogReason
 from squarelet.organizations.payments.exceptions import NotForSale
 from squarelet.organizations.payments.factory import get_payment_provider
@@ -373,6 +374,7 @@ class ChargeQuerySet(models.QuerySet):
             "organization": organization.name,
             "organization id": str(organization.uuid),
             "fee amount": fee_amount,
+            **one_off_metadata(metadata.get("action")),
             **metadata,
         }
 
@@ -426,6 +428,7 @@ class ChargeQuerySet(models.QuerySet):
             "organization": organization.name,
             "organization id": str(organization.uuid),
             "fee amount": fee_amount,
+            **one_off_metadata(metadata.get("action")),
             **metadata,
         }
         provider = get_payment_provider()

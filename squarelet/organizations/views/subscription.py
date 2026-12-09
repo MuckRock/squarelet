@@ -39,6 +39,7 @@ from squarelet.organizations.tasks import (
     handle_payment_method_attached,
     handle_payment_method_detached,
     handle_payment_method_updated,
+    handle_refund_created,
     handle_subscription_deleted,
     handle_subscription_updated,
 )
@@ -244,6 +245,7 @@ def stripe_webhook(request):
         "payment_method.automatically_updated": handle_payment_method_updated,
         "payment_method.detached": handle_payment_method_detached,
         "payment_method.updated": handle_payment_method_updated,
+        "refund.created": handle_refund_created,
     }
     handler = event_handlers.get(event_type)
     if handler:
