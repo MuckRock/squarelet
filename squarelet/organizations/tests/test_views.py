@@ -3529,7 +3529,7 @@ class TestExtendSubscription(ViewTestMixin):
     ):
         extend = mocker.patch(
             "squarelet.organizations.models.Subscription.extend",
-            return_value=date(2027, 3, 31),
+            return_value=date(2027, 12, 8),
         )
         admin, organization, subscription = self.one_off(
             user_factory, organization_factory, subscription_item_factory
@@ -3542,7 +3542,7 @@ class TestExtendSubscription(ViewTestMixin):
         assert response.status_code == 302
         extend.assert_called_once_with()
         assert organization.change_logs.filter(user=admin).count() == 1
-        self.assert_message(messages.SUCCESS, "Extended.  It now ends on 2027-03-31.")
+        self.assert_message(messages.SUCCESS, "Extended. It now ends on Dec. 8, 2027.")
 
     def test_a_renewing_subscription_is_not_extended(
         self, rf, user_factory, organization_factory, subscription_item_factory, mocker
