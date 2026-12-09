@@ -44,4 +44,5 @@
   <p>{% trans "If you have already submitted payment, please disregard this notice." %}</p>
 
   {% trans "<p>Sincerely,<br />The MuckRock Team</p>" %}
+  {% include "core/email/do_not_forward.html" %}
 {% endblock %}
