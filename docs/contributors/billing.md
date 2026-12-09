@@ -360,6 +360,42 @@ tonight". Write the pair only through `Cancellable.mark_cancelled` and
 - **`ReceiptEmail`**: the address receipts go to, one per organization. Its
   setter also updates the Stripe customer's email.
 
+### Labels for the accountant
+
+The accountant reconciles revenue with Stripe's itemized payout reconciliation
+report. Every payment carries `category` and `frequency` metadata for it, and
+the report shows them as `payment_metadata[category]` and
+`payment_metadata[frequency]`. The values and the code that sets them are in
+`squarelet/organizations/charge_metadata.py`.
+
+| Payment | `category` | `frequency` | Set by |
+| --- | --- | --- | --- |
+| Buying requests (MuckRock action `Request Purchase`) | `Request charges` | `one off` | `make_charge`, when the charge is made |
+| Paying an agency's fee (action `Request Fee`) | `Request fees` | `one off` | `make_charge` |
+| A subscription invoice | `Membership Classic` or `Membership Sunlight`; both, comma-separated, when one invoice bills both | `monthly`, `annually`, or `one off` for a one-time purchase | the `charge.succeeded` webhook |
+| A refund | the refunded payment's | the refunded payment's | the `refund.created` webhook |
+
+- **The report reads the PaymentIntent's metadata**, and the charge's only
+  when the PaymentIntent has none. Labels go on the PaymentIntent.
+- **Stripe copies no metadata onto an invoice's PaymentIntent**, so
+  `charge.succeeded` adds the labels after the payment. The category comes
+  from the plans the invoice's prices belong to, and the frequency from our
+  `Subscription`.
+- **A new subscription's first invoice is paid before our row commits.**
+  Stripe pays it inside the request that saves the `Subscription`, so the
+  webhook can find none. The task retries, 30 seconds apart; the last attempt
+  takes the frequency from the price instead, which is how a subscription
+  made in Stripe's dashboard is labelled.
+- **A new one-off action needs a category.** `make_charge` labels any action
+  missing from `ONE_OFF_CATEGORIES` with a frequency only, and logs a warning.
+- **Refunds get their own copy** in `refund_metadata[...]`.
+  `refund.created` fires for MuckRock's donations and crowdfunds too, which
+  are never labelled; those log at info, any other unlabelled refund warns.
+- **Rate limits retry the task; other Stripe errors are logged** and the local
+  `Charge` then records no labels, so a gap shows in the report and in our
+  data alike.
+- **Past payments are not labelled.** Labelling started with #940.
+
 ## Stripe talking to us: webhooks
 
 The endpoint is `/organizations/~stripe_webhook/`. It verifies the signature
@@ -368,13 +404,18 @@ Unknown event types get a 200.
 
 | Event | Handler | Does |
 | --- | --- | --- |
-| `charge.succeeded` | `handle_charge_succeeded` | Records the `Charge` and queues the receipt PDF. Retries while the organization is missing. Skips MuckRock donations and crowdfunds. |
+| `charge.succeeded` | `handle_charge_succeeded` | Records the `Charge` and queues the receipt PDF. Labels an invoice payment for the accountant. Retries while the organization, or a new subscription, is missing. Skips MuckRock donations and crowdfunds. |
 | `invoice.created` | `handle_invoice_created` | Records the `Invoice` and copies organization and plan metadata onto it in Stripe. |
 | `invoice.updated` / `finalized` / `paid` / `marked_uncollectible` / `voided` | `handle_invoice_*` | Update the `Invoice`. `paid` clears `payment_failed`. |
 | `invoice.payment_failed` | `handle_invoice_failed` | Sets `payment_failed` and emails the admins. The fourth attempt cancels the subscription. |
 | `customer.updated`, `payment_method.*` | `handle_customer_updated`, `handle_payment_method_*` | Keep `PaymentMethod` in step. |
 | `customer.subscription.updated` | `handle_subscription_updated` | Caches status and period. Mirrors `cancel_at_period_end`. Status `canceled` retires the subscription. |
 | `customer.subscription.deleted` | `handle_subscription_deleted` | Retires the subscription. |
+| `refund.created` | `handle_refund_created` | Copies the refunded payment's labels onto the refund. |
+
+A new event type has to be enabled where Stripe sends it: in the Stripe
+dashboard for the staging and production endpoints, and in `postdeploy.sh`,
+which registers each review app's endpoint when the app is created.
 
 Nothing deduplicates on event id. Handlers are written to be safe to repeat:
 `get_or_create`, update-or-create, and a lookup that misses logs and returns.
