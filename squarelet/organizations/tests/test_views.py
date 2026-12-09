@@ -262,6 +262,7 @@ class TestDetail(ViewTestMixin):
             ("unverified", "staff_with_perm", 200, True),
         ],
     )
+    # pylint: disable=too-many-locals
     def test_only_people_who_can_edit_the_org_see_its_service_lines(
         self, organization_factory, user_factory, org, viewer, status, sees_services
     ):
