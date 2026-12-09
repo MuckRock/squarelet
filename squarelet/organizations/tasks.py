@@ -224,6 +224,8 @@ def _set_membership_metadata(task, charge_data, invoice):
             charge_data["payment_intent"], metadata
         )
         charge_service.set_charge_metadata(charge_data["id"], metadata)
+    except stripe.RateLimitError:
+        raise
     except stripe.StripeError as exc:
         logger.warning(
             "[CHARGE-METADATA] Failed to set metadata on charge %s: %s",
@@ -337,6 +339,8 @@ def handle_refund_created(refund_data):
         return
     try:
         charge_service.set_refund_metadata(refund_data["id"], metadata)
+    except stripe.RateLimitError:
+        raise
     except stripe.StripeError as exc:
         logger.warning(
             "[CHARGE-METADATA] Failed to set metadata on refund %s: %s",

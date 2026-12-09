@@ -257,6 +257,33 @@ class TestAPaymentBeforeItsSubscriptionIsSaved:
         )
 
 
+@pytest.mark.django_db()
+class TestRateLimitsAreRetried:
+    """The task retries on a rate limit; swallowing one loses the labels."""
+
+    def test_labelling_a_payment(self, provider, sunlight_annual):
+        OrganizationFactory(customer__customer_id="cus_label")
+        bill(provider, sunlight_annual)
+        provider.get_charge_service().set_payment_intent_metadata.side_effect = (
+            stripe.RateLimitError("slow down")
+        )
+
+        with pytest.raises(stripe.RateLimitError):
+            tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+                invoice_charge("cus_label")
+            )
+
+    def test_labelling_a_refund(self, provider):
+        charges = provider.get_charge_service()
+        charges.retrieve_payment_intent.return_value = {
+            "metadata": {"category": "Request fees"}
+        }
+        charges.set_refund_metadata.side_effect = stripe.RateLimitError("slow down")
+
+        with pytest.raises(stripe.RateLimitError):
+            tasks.handle_refund_created({"id": "re_1", "payment_intent": "pi_1"})
+
+
 class TestHandleRefundCreated:
     def test_the_refund_gets_its_payment_labels(self, provider):
         charges = provider.get_charge_service()
