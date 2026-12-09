@@ -334,6 +334,20 @@ class TestHandleRefundCreated:
             "re_1", {"category": "Request charges"}
         )
 
+    @pytest.mark.parametrize(
+        "action, level", [("Crowdfund Payment", "INFO"), ("Request Fee", "WARNING")]
+    )
+    def test_only_an_unexpected_gap_warns(self, provider, caplog, action, level):
+        """MuckRock's donations and crowdfunds are never labelled."""
+        charges = provider.get_charge_service()
+        charges.retrieve_payment_intent.return_value = {"metadata": {"action": action}}
+
+        with caplog.at_level("INFO", logger="squarelet.organizations.tasks"):
+            tasks.handle_refund_created({"id": "re_1", "payment_intent": "pi_1"})
+
+        (record,) = [r for r in caplog.records if "CHARGE-METADATA" in r.message]
+        assert record.levelname == level
+
     def test_an_unlabelled_payment_leaves_the_refund_alone(self, provider):
         charges = provider.get_charge_service()
         charges.retrieve_payment_intent.return_value = {"metadata": {}}

@@ -142,6 +142,11 @@ def end_comps(today):
     return org_ids
 
 
+# MuckRock's own payments on the shared account, which Squarelet neither
+# records nor labels.
+DONATION_ACTIONS = ("donation", "crowdfund-payment", "crowdfund payment")
+
+
 def _resolve_invoice_details(charge_data):
     """Look up invoice info for a charge via InvoicePayment.list.
 
@@ -269,11 +274,10 @@ def handle_charge_succeeded(self, charge_data):
         .startswith(("donate", "crowdfund"))
     ):
         return
-    if not invoice and charge_data["metadata"].get("action", "").lower() in [
-        "donation",
-        "crowdfund-payment",
-        "crowdfund payment",
-    ]:
+    if (
+        not invoice
+        and charge_data["metadata"].get("action", "").lower() in DONATION_ACTIONS
+    ):
         return
 
     try:
@@ -334,7 +338,9 @@ def handle_refund_created(refund_data):
         payment = charge_service.retrieve(refund_data["charge"])
     metadata = reporting_metadata(payment["metadata"])
     if not metadata:
-        logger.warning(
+        action = (payment["metadata"] or {}).get("action", "").lower()
+        log = logger.info if action in DONATION_ACTIONS else logger.warning
+        log(
             "[CHARGE-METADATA] Refund %s: its payment has no category",
             refund_data["id"],
         )
