@@ -20,7 +20,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 # Squarelet
 from squarelet.core.mail import send_mail
-from squarelet.oidc.permissions import ScopePermission
+from squarelet.oidc.permissions import ScopePermission, ServiceAccountPermission
 from squarelet.organizations.models import Membership
 from squarelet.users.models import User
 from squarelet.users.serializers import UserReadSerializer, UserWriteSerializer
@@ -87,7 +87,7 @@ class UserViewSet(viewsets.ModelViewSet):
 
 
 class UrlAuthTokenViewSet(viewsets.ViewSet):
-    permission_classes = (ScopePermission,)
+    permission_classes = (ServiceAccountPermission & ScopePermission,)
     read_scopes = ("read_auth_token",)
     swagger_schema = None
 
@@ -100,7 +100,7 @@ class UrlAuthTokenViewSet(viewsets.ViewSet):
 
 
 class RefreshTokenViewSet(viewsets.ViewSet):
-    permission_classes = (ScopePermission,)
+    permission_classes = (ServiceAccountPermission & ScopePermission,)
     read_scopes = ("read_auth_token",)
     swagger_schema = None
 

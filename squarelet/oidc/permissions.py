@@ -21,3 +21,18 @@ class ScopePermission(permissions.BasePermission):
         else:
             return write_scopes and write_scopes <= auth_scopes
 
+
+class ServiceAccountPermission(permissions.BasePermission):
+    """Require a confidential client acting as itself, not on a user's behalf.
+
+    For endpoints that act as an arbitrary user.  Public clients are refused
+    because the token endpoint never checks their secret.
+    """
+
+    def has_permission(self, request, view):
+        token = getattr(request, "auth", None)
+        return (
+            token is not None
+            and token.user_id is None
+            and token.client.client_type == "confidential"
+        )
