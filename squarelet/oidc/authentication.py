@@ -16,7 +16,9 @@ class OidcOauth2Authentication(authentication.BaseAuthentication):
             return None
 
         try:
-            oauth2_token = Token.objects.get(access_token=access_token)
+            oauth2_token = Token.objects.select_related("client").get(
+                access_token=access_token
+            )
         except Token.DoesNotExist:
             raise exceptions.AuthenticationFailed("The oauth2 token is invalid")
 

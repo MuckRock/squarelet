@@ -12,9 +12,12 @@ class ScopePermission(permissions.BasePermission):
         if not hasattr(request, "auth") or not request.auth:
             return False
 
-        auth_scopes = set(request.auth.scope)
+        # django-oidc-provider never checks requested scopes against the client on
+        # the authorization code grant, so a client could grant itself any scope.
+        auth_scopes = set(request.auth.scope) & set(request.auth.client.scope)
 
         if request.method in permissions.SAFE_METHODS:
             return read_scopes and read_scopes <= auth_scopes
         else:
             return write_scopes and write_scopes <= auth_scopes
+
