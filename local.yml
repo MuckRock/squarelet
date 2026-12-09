@@ -116,4 +116,5 @@ services:
 
 networks:
   default:
-    name: "squarelet_default"
+    # MuckRock's dev environment joins this network by name.
+    name: "${SQUARELET_NETWORK:-squarelet_default}"
