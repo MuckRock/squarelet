@@ -26,7 +26,6 @@ from freezegun import freeze_time
 # Squarelet
 from squarelet.core.exceptions import ContextHttp404
 from squarelet.core.tests.mixins import ViewTestMixin
-from squarelet.organizations.payments.base import PaymentActionRequired
 from squarelet.organizations.payments.exceptions import NotForSale, SubscriptionError
 from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG
 from squarelet.services.tests.factories import ServiceFactory
@@ -2624,32 +2623,6 @@ class TestPlanCheckout(ViewTestMixin):
         )
         assert "Tier is not for sale" in caplog.text
 
-    def test_a_card_needing_authentication_returns_to_the_app_afterwards(
-        self, rf, admin, organization, plan_price_factory, add_subscription
-    ):
-        plan = plan_price_factory(plan__name="Tier").plan
-        add_subscription.side_effect = PaymentActionRequired("pi_1_secret_2", "pi_1")
-        back = "https://dev.muckrock.com/accounts/"
-        url = self.url.format(
-            slug=organization.slug, plan_slug=plan.slug, interval="monthly"
-        )
-        request = rf.post(
-            f"{url}?{urlencode({'purchase_redirect': back})}",
-            {},
-            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-        )
-        request.user = admin
-        # pylint: disable=protected-access
-        request._messages = MagicMock()
-        request.session = MagicMock()
-
-        response = self.view.as_view()(
-            request, slug=organization.slug, plan_slug=plan.slug, interval="monthly"
-        )
-
-        assert response.status_code == 402
-        assert json.loads(response.content)["redirect"] == back
-
     def test_switching_interval_or_organization_keeps_the_purchase_redirect(
         self, rf, admin, organization, organization_factory, plan_price_factory
     ):
@@ -2965,30 +2938,6 @@ class TestPlanCheckout(ViewTestMixin):
 
         assert page.context_data["invoice_joining"] == invoiced
         assert b"March 1, 2027" in page.content
-
-    def test_a_card_needing_authentication_hands_back_its_secret(
-        self, rf, admin, organization, plan_price_factory, add_subscription
-    ):
-        plan = plan_price_factory(plan__name="Tier").plan
-        add_subscription.side_effect = PaymentActionRequired("pi_1_secret_2", "pi_1")
-        request = rf.post(
-            self.url.format(
-                slug=organization.slug, plan_slug=plan.slug, interval="monthly"
-            ),
-            {},
-            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
-        )
-        request.user = admin
-        # pylint: disable=protected-access
-        request._messages = MagicMock()
-        request.session = MagicMock()
-
-        response = self.view.as_view()(
-            request, slug=organization.slug, plan_slug=plan.slug, interval="monthly"
-        )
-
-        assert response.status_code == 402
-        assert json.loads(response.content)["client_secret"] == "pi_1_secret_2"
 
     def test_the_admin_can_switch_to_another_account_that_may_buy_the_plan(
         self,

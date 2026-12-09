@@ -18,7 +18,6 @@ from allauth.mfa.totp.internal.flows import activate_totp
 # Squarelet
 from squarelet.organizations.forms import InvitationAcceptForm
 from squarelet.organizations.models.payment import Plan
-from squarelet.organizations.payments.base import PaymentActionRequired
 from squarelet.users.forms import PremiumSubscriptionForm
 
 logger = logging.getLogger(__name__)
@@ -328,14 +327,7 @@ class SubscriptionStep(OnboardingStep):
 
         form = PremiumSubscriptionForm(request.POST, plan=plan, user=request.user)
         if form.is_valid():
-            try:
-                saved = form.save(request.user)
-            except PaymentActionRequired as exc:
-                # pylint: disable=protected-access
-                request._payment_action_required = exc
-                request._subscription_form_errors = form
-                request._subscription_form_plan = plan
-                return False
+            saved = form.save(request.user)
             if saved:
                 # Create a subscription for the selected organization
                 messages.success(request, "Subscription created successfully.")

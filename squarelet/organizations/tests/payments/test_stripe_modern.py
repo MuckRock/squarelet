@@ -339,7 +339,7 @@ class TestModernSubscriptionService:
             metadata={"action": "test"},
             days_until_due=None,
             cancel_at_period_end=False,
-            expand=["latest_invoice.confirmation_secret"],
+            payment_behavior="error_if_incomplete",
         )
 
     def test_create_translates_send_invoice(self, subscription_service, mocker):
@@ -359,7 +359,7 @@ class TestModernSubscriptionService:
             metadata={},
             days_until_due=30,
             cancel_at_period_end=False,
-            expand=["latest_invoice.confirmation_secret"],
+            payment_behavior="error_if_incomplete",
         )
 
     def test_modify_translates_billing_to_collection_method(
