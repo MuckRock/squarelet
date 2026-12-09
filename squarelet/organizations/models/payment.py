@@ -20,7 +20,6 @@ from autoslug import AutoSlugField
 # Squarelet
 from squarelet.core.storage import private_storage
 from squarelet.core.utils import file_path, is_production_env, mailchimp_journey
-from squarelet.organizations.payments.base import PaymentActionRequired
 from squarelet.organizations.payments.exceptions import SubscriptionError
 from squarelet.organizations.payments.factory import get_payment_provider
 from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG, tier_of
@@ -734,39 +733,8 @@ class Subscription(Cancellable, models.Model):
         # it already has.
         self.sync_stripe_item_ids(stripe_subscription)
 
-        # Check for 3DS/SCA on the first invoice payment.
-        if stripe_subscription.status == "incomplete":
-            self._check_3ds_action_required(stripe_subscription)
-
         self._sync_latest_invoice(stripe_subscription)
         return stripe_subscription
-
-    def _check_3ds_action_required(self, stripe_subscription):
-        """Raise PaymentActionRequired if the first invoice requires 3DS authentication.
-
-        invoice.confirmation_secret.client_secret has the form pi_xxx_secret_yyy;
-        the PaymentIntent ID is the prefix before '_secret_'.
-        """
-        invoice_ref = stripe_subscription.latest_invoice
-        if invoice_ref is None:
-            return
-        invoice_id = invoice_ref if isinstance(invoice_ref, str) else invoice_ref.id
-        fresh_invoice = (
-            get_payment_provider()
-            .get_invoice_service()
-            .retrieve(invoice_id, expand=["confirmation_secret"])
-        )
-        # Stripe returns a confirmation secret either way; only the invoice
-        # status says whether authentication is required.
-        if fresh_invoice.status == "paid":
-            return
-
-        cs = fresh_invoice.confirmation_secret
-        if cs and not isinstance(cs, str):
-            client_secret = cs.client_secret
-            if client_secret:
-                pi_id = client_secret.split("_secret_")[0]
-                raise PaymentActionRequired(client_secret, pi_id)
 
     def _sync_latest_invoice(self, stripe_subscription):
         """Create or update the local Invoice record for the subscription's
@@ -812,13 +780,11 @@ class Subscription(Cancellable, models.Model):
             )
 
     def settle_added_line(self, stripe_subscription):
-        """Finish the charge Stripe made for a line just added.
+        """Record the invoice Stripe raised for a line just added.
 
         A card payer is invoiced for the proration immediately (see
-        `proration_behavior`), so it may need authenticating and produces an
-        invoice worth keeping.  No-op for an invoiced organization.
+        `proration_behavior`), and the billing page shows it.
         """
-        self._check_3ds_action_required(stripe_subscription)
         self._sync_latest_invoice(stripe_subscription)
 
     def cancel(self):
@@ -925,9 +891,9 @@ class Subscription(Cancellable, models.Model):
         """How Stripe should settle a mid-period change to these lines.
 
         A card payer gets the invoice at the moment they act; Stripe's
-        default would defer it to the upcoming invoice, leaving
-        `settle_added_line` nothing to authenticate.  Invoiced organizations
-        stay on the default deliberately.
+        default would defer it to the upcoming invoice, so a card that fails
+        would only fail at renewal, not while they are there to see it.
+        Invoiced organizations stay on the default deliberately.
         """
         if self.collection_method == "send_invoice":
             return "create_prorations"
@@ -969,6 +935,10 @@ class Subscription(Cancellable, models.Model):
                         30 if self.collection_method == "send_invoice" else None
                     ),
                     proration_behavior=proration_behavior or self.proration_behavior,
+                    # Otherwise a failed charge still applies the change and
+                    # leaves the subscription past due on Stripe, while the
+                    # CardError rolls it back here.
+                    payment_behavior="error_if_incomplete",
                 )
             )
             if updated:
