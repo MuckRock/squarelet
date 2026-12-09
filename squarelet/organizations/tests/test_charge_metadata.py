@@ -258,6 +258,24 @@ class TestAPaymentBeforeItsSubscriptionIsSaved:
 
 
 @pytest.mark.django_db()
+def test_labels_stripe_refused_are_not_recorded_locally(
+    provider, sunlight_annual, mocker
+):
+    mocker.patch("squarelet.organizations.tasks.download_receipt_pdf.delay")
+    OrganizationFactory(customer__customer_id="cus_label")
+    bill(provider, sunlight_annual)
+    provider.get_charge_service().set_payment_intent_metadata.side_effect = (
+        stripe.InvalidRequestError("no", "metadata")
+    )
+
+    tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter
+        invoice_charge("cus_label")
+    )
+
+    assert "category" not in Charge.objects.get(charge_id="ch_invoice").metadata
+
+
+@pytest.mark.django_db()
 class TestRateLimitsAreRetried:
     """The task retries on a rate limit; swallowing one loses the labels."""
 

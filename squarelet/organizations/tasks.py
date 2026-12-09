@@ -232,6 +232,8 @@ def _set_membership_metadata(task, charge_data, invoice):
             charge_data["id"],
             exc,
         )
+        # Recording labels Stripe lacks would hide the gap in the report.
+        return {}
     return metadata
 
 
