@@ -23,6 +23,8 @@ class ServiceMetric:
     last_label: str
     # Shown regardless of usage; otherwise only when used or verified.
     always_show: bool
+    # Tooltip beside a nonzero count.
+    note: str = ""
 
 
 # Keys match both the `client_stats` keys and the `Service` slugs, in display order.
@@ -42,17 +44,18 @@ SERVICE_METRICS = {
         empty=_("No documents"),
         last_label=_("Last upload"),
         always_show=False,
+        note=_("Not all documents may be visible due to privacy settings."),
     ),
 }
 
 
-def service_usage(client_stats, verified):
+def service_usage(entity, subject, verified):
     """One line per service the profile card shows, in display order.
 
     Services without a matching `Service` row are skipped, since the line has
     no icon or name to show without one.
     """
-    client_stats = client_stats or {}
+    client_stats = entity.client_stats or {}
     services = Service.objects.in_bulk(list(SERVICE_METRICS), field_name="slug")
     lines = []
     for slug, metric in SERVICE_METRICS.items():
@@ -73,7 +76,9 @@ def service_usage(client_stats, verified):
         lines.append(
             {
                 "service": service,
+                "url": service.url_for(subject, entity.uuid),
                 "label": label,
+                "note": metric.note if total else "",
                 "last_label": metric.last_label,
                 "last_at": last_at,
                 "last_since": timesince(last_at, depth=1) if last_at else "",
@@ -111,7 +116,7 @@ def profile_card(entity, subject, verified=False, show_stats=False):
             "avatar": entity.avatar,
             "verified": verified,
             "service_lines": (
-                service_usage(entity.client_stats, verified) if show_stats else []
+                service_usage(entity, subject, verified) if show_stats else []
             ),
         }
     )

@@ -1,0 +1,9 @@
+{% load i18n icon %}
+{# Info button that shows `text` on hover or focus. `id` must be unique on the page. #}
+<span class="tooltip">
+  <button type="button" class="tooltip-trigger" aria-describedby="{{ id }}">
+    {% icon "info" %}
+    <span class="sr-only">{% trans "More information" %}</span>
+  </button>
+  <span class="tooltip-bubble" role="tooltip" id="{{ id }}">{{ text }}</span>
+</span>

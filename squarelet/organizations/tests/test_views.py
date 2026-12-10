@@ -6,6 +6,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied
 from django.db import connection
 from django.http.response import Http404
+from django.test import Client
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.utils import timezone
 from django.utils.http import urlencode
@@ -240,6 +241,66 @@ class TestDetail(ViewTestMixin):
         assert response.context_data["usage_stats"] == {}
         response.render()
         assert 'id="usage"' not in response.content.decode()
+
+    @pytest.mark.parametrize(
+        ("org", "viewer", "status", "sees_services"),
+        [
+            ("public", "admin", 200, True),
+            ("public", "member", 200, False),
+            ("public", "non_member", 200, False),
+            ("public", "anonymous", 200, False),
+            ("public", "staff_with_perm", 200, True),
+            ("private", "admin", 200, True),
+            ("private", "member", 200, False),
+            ("private", "non_member", 404, False),
+            ("private", "anonymous", 404, False),
+            ("private", "staff_with_perm", 200, True),
+            ("unverified", "admin", 200, True),
+            ("unverified", "member", 200, False),
+            ("unverified", "non_member", 404, False),
+            ("unverified", "anonymous", 404, False),
+            ("unverified", "staff_with_perm", 200, True),
+        ],
+    )
+    # pylint: disable=too-many-locals
+    def test_only_people_who_can_edit_the_org_see_its_service_lines(
+        self, organization_factory, user_factory, org, viewer, status, sees_services
+    ):
+        muckrock = ServiceFactory(slug="muckrock")
+        muckrock.organization_url = "https://muckrock.test/organization/uuid/{uuid}/"
+        muckrock.save()
+        admin, member = user_factory(), user_factory()
+        visibility = {
+            "public": {"private": False, "verified_journalist": True},
+            "private": {"private": True, "verified_journalist": True},
+            "unverified": {"private": False, "verified_journalist": False},
+        }[org]
+        organization = organization_factory(
+            admins=[admin],
+            users=[member],
+            client_stats={"muckrock": {"total_requests": 3}},
+            **visibility,
+        )
+        viewers = {
+            "admin": admin,
+            "member": member,
+            "non_member": user_factory(),
+            "anonymous": None,
+            "staff_with_perm": _assign_org_perm(
+                user_factory(is_staff=True), "change_organization"
+            ),
+        }
+        client = Client()
+        if viewers[viewer]:
+            client.force_login(viewers[viewer])
+
+        response = client.get(organization.get_absolute_url())
+
+        assert response.status_code == status
+        content = response.content.decode()
+        link = f'href="https://muckrock.test/organization/uuid/{organization.uuid}/"'
+        assert ('class="profile-services"' in content) is sees_services
+        assert (link in content) is sees_services
 
     def test_no_subscription_benefits_without_subscriptions(
         self, rf, organization_factory, user_factory
