@@ -23,6 +23,8 @@ class ServiceMetric:
     last_label: str
     # Shown regardless of usage; otherwise only when used or verified.
     always_show: bool
+    # Tooltip beside a nonzero count.
+    note: str = ""
 
 
 # Keys match both the `client_stats` keys and the `Service` slugs, in display order.
@@ -42,6 +44,7 @@ SERVICE_METRICS = {
         empty=_("No documents"),
         last_label=_("Last upload"),
         always_show=False,
+        note=_("Not all documents may be visible due to privacy settings."),
     ),
 }
 
@@ -75,6 +78,7 @@ def service_usage(entity, subject, verified):
                 "service": service,
                 "url": service.url_for(subject, entity.uuid),
                 "label": label,
+                "note": metric.note if total else "",
                 "last_label": metric.last_label,
                 "last_at": last_at,
                 "last_since": timesince(last_at, depth=1) if last_at else "",

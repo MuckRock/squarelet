@@ -77,6 +77,23 @@ class TestProfileCard:
 
         assert "4 documents" in html
 
+    @pytest.mark.parametrize("total_documents, has_note", [(4, True), (0, False)])
+    def test_privacy_note_shows_only_beside_a_document_count(
+        self, total_documents, has_note
+    ):
+        user = UserFactory(
+            client_stats={"documentcloud": {"total_documents": total_documents}}
+        )
+
+        html = _render(user, "users", verified=True, show_stats=True)
+
+        assert ("due to privacy settings" in html) is has_note
+        # The MuckRock line never carries one.
+        assert html.count('role="tooltip"') == int(has_note)
+        if has_note:
+            assert 'aria-describedby="profile-service-note-documentcloud"' in html
+            assert 'id="profile-service-note-documentcloud"' in html
+
     def test_counts_pluralize_and_show_last_activity(self):
         two_weeks_ago = (timezone.now() - timedelta(days=15)).isoformat()
         user = UserFactory(
