@@ -37,7 +37,7 @@ services:
     networks:
       default:
         aliases:
-          - internal.dev.mailhog.com
+          - dev.mailhog.com.internal
 
   squarelet_django: &django
     build:
@@ -58,8 +58,8 @@ services:
     networks:
       default:
         aliases:
-          - internal.dev.squarelet.com
-          - internal.dev.presspass.com
+          - dev.squarelet.com.internal
+          - dev.presspass.com.internal
 
   squarelet_vite:
     build:
