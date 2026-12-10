@@ -5,6 +5,7 @@ import "./css/project.css";
 import "./css/main.css";
 import "./css/card.css";
 import "./css/modal.css";
+import "./css/tooltip.css";
 import "./css/hijack.css";
 
 import { AutocompleteView } from "./autocomplete";
