@@ -41,7 +41,7 @@ services:
     build:
       context: .
       dockerfile: ./compose/local/django/Dockerfile
-    image: squarelet_local_django
+    image: squarelet_local_django:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_postgres
       - squarelet_mailhog
@@ -63,7 +63,7 @@ services:
     build:
       context: .
       dockerfile: ./compose/local/vite.Dockerfile
-    image: squarelet_local_vite
+    image: squarelet_local_vite:${COMPOSE_PROJECT_NAME:-squarelet}
     restart: always
     ports:
       - "4200:4200"
@@ -80,7 +80,7 @@ services:
     build:
       context: .
       dockerfile: ./compose/production/postgres/Dockerfile
-    image: squarelet_production_postgres15
+    image: squarelet_production_postgres15:${COMPOSE_PROJECT_NAME:-squarelet}
     volumes:
       - postgres15_data_local:/var/lib/postgresql/data
       - postgres15_backup_local:/backups
@@ -92,7 +92,7 @@ services:
 
   squarelet_celeryworker:
     <<: *django
-    image: squarelet_local_celeryworker
+    image: squarelet_local_celeryworker:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_redis
       - squarelet_postgres
@@ -104,7 +104,7 @@ services:
 
   squarelet_celerybeat:
     <<: *django
-    image: squarelet_local_celerybeat
+    image: squarelet_local_celerybeat:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_redis
       - squarelet_postgres
