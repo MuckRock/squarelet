@@ -182,7 +182,11 @@ A second checkout of this repository, such as a git worktree, needs its own netw
 ```bash
 COMPOSE_PROJECT_NAME=squarelet-<topic>
 SQUARELET_NETWORK=squarelet-<topic>_default
+SQUARELET_HTTP_PORT=0
+SQUARELET_HTTPS_PORT=0
 ```
+
+The ports matter because `inv test` starts nginx as a dependency of Django; with `0` it gets random ports instead of taking 80 and 443 from the main checkout.
 
 Other projects cannot reach a checkout on its own network, so leave this out of the checkout you use with them.
 

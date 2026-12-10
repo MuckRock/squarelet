@@ -12,9 +12,11 @@ services:
     volumes:
       - ./compose/local/nginx/nginx.conf:/etc/nginx/nginx.conf
       - ./config/certs:/etc/nginx/certs
+    # A second checkout sets these to 0 in .env for random ports, or its
+    # nginx (started as a dependency of `inv test`) takes the main one's.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${SQUARELET_HTTP_PORT:-80}:80"
+      - "${SQUARELET_HTTPS_PORT:-443}:443"
     networks:
       default:
         aliases:
