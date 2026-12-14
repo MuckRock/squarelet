@@ -77,15 +77,23 @@ class TestProfileCard:
 
         assert "4 documents" in html
 
-    @pytest.mark.parametrize("total_documents, has_note", [(4, True), (0, False)])
-    def test_privacy_note_shows_only_beside_a_document_count(
-        self, total_documents, has_note
+    @pytest.mark.parametrize(
+        "subject, total_documents, has_note",
+        [
+            ("organizations", 4, True),
+            ("organizations", 0, False),
+            ("users", 4, False),
+        ],
+    )
+    def test_privacy_note_shows_only_beside_an_org_document_count(
+        self, subject, total_documents, has_note
     ):
-        user = UserFactory(
+        factory = UserFactory if subject == "users" else OrganizationFactory
+        entity = factory(
             client_stats={"documentcloud": {"total_documents": total_documents}}
         )
 
-        html = _render(user, "users", verified=True, show_stats=True)
+        html = _render(entity, subject, verified=True, show_stats=True)
 
         assert ("due to privacy settings" in html) is has_note
         # The MuckRock line never carries one.
