@@ -82,7 +82,7 @@ decorator==4.3.2
     #   ipython
 deprecated==1.2.13
     # via redis
-django==5.2.18
+django==5.2.20
     # via
     #   -r requirements/base.in
     #   django-activity-stream

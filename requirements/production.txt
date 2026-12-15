@@ -127,7 +127,7 @@ deprecated==1.2.13
     # via
     #   -r requirements/base.txt
     #   redis
-django==5.2.18
+django==5.2.20
     # via
     #   -r requirements/base.txt
     #   collectfast
