@@ -52,10 +52,10 @@ def _bracket(suffix):
 def migrate_to(target):
     """Run the organizations app to `target` and return its model registry.
 
-    The registry describes what is *applied*, not `target`'s ancestry.  A
-    sibling branch stays applied and its column stays in the table, so a model
-    built from `target` alone would write NULL into a NOT NULL column.  Every
-    merge migration adds such a branch.
+    The registry describes what is *applied* in every app, not `target`'s
+    ancestry.  A sibling branch, or a newer migration in another app, stays
+    applied and its column stays in the table, so a model built from `target`
+    alone would write NULL into a NOT NULL column.
     """
     executor = MigrationExecutor(connection)
     executor.loader.build_graph()
@@ -64,7 +64,7 @@ def migrate_to(target):
     applied = [
         node
         for node in executor.loader.applied_migrations
-        if node[0] == APP and node in executor.loader.graph.nodes
+        if node in executor.loader.graph.nodes
     ]
     return executor.loader.project_state(applied).apps
 

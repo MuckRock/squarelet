@@ -59,11 +59,28 @@
 
 .profile-meta,
 .profile-service {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.25rem 0.5rem;
+}
+
+.profile-service-label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* Anchored to the whole line, since a bubble opening at the icon runs off
+   a phone-width card. */
+.profile-service .tooltip {
+  position: static;
+}
+
+.profile-service .tooltip-bubble {
+  max-width: min(16rem, 100%);
 }
 
 .profile-identity,
@@ -106,4 +123,14 @@
   height: 1rem;
   flex-shrink: 0;
   object-fit: contain;
+}
+
+a.profile-service-usage {
+  text-decoration: none;
+}
+
+a.profile-service-usage:hover,
+a.profile-service-usage:focus-visible {
+  color: var(--blue-4, #1367d0);
+  text-decoration: underline;
 }
