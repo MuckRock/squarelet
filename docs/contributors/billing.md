@@ -636,6 +636,9 @@ Start with `audit_subscriptions` when something looks wrong.
 
 ## Open questions
 
+Nothing on master depends on these yet. Each one has to be settled by the
+change that would run into it, which is named below.
+
 - **Per-organization access is attached to the plan, not the price.** Nothing
   self-serve can reach a `code` price: a customer picks a plan, and the price
   is derived from it.
@@ -658,6 +661,8 @@ Start with `audit_subscriptions` when something looks wrong.
     believe it is sellable.
   - We could require that metadata to be entered in Stripe. Creating prices
     in the Django admin gives a better form for the required fields.
+  - It has to be settled before staff are asked to manage prices in the
+    console.
 
 ---
 
