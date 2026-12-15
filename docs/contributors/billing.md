@@ -207,11 +207,58 @@ plan pages. It is display only.
 
 ### Entitlement grants
 
-`EntitlementGrant` gives entitlements outside of any plan, either to listed
-organizations or by rule. The rules are `require_verified` and
-`require_active_subscription`, restricted by `for_individuals` and
-`for_groups`. `EntitlementQuerySet.for_organization` is the union of
-plan-derived and grant-derived entitlements.
+A grant is a bundle of entitlements given away separately from any plan, for
+example "verified journalists get X for free." Staff manage grants in the
+admin (`EntitlementGrantAdmin`). A grant never charges anyone and never
+reaches Stripe.
+
+**Who a grant applies to.** `EntitlementGrantQuerySet.for_org` finds the
+grants for an organization, and `EntitlementGrant.matches` checks one grant
+the same way.
+
+1. The grant has to be `active`.
+2. The organization has to be the right type: `for_individuals` covers
+   personal accounts and `for_groups` covers group organizations. This
+   applies to listed organizations too.
+3. Then either:
+   - the organization is listed in the grant's `organizations`, or
+   - the grant sets at least one rule, and the organization meets every rule
+     it sets:
+     - `require_verified`: the organization is a verified journalist
+       (`verified_journalist`);
+     - `require_active_subscription`: the organization has any subscription
+       line, free and comped ones included.
+
+A grant that lists no organizations and sets no rules applies to nobody.
+
+Rules are checked when the entitlements are read, not stored. An
+organization that becomes verified gets the grant as soon as clients
+re-fetch it, and every `Organization.save()` tells them to.
+
+**What client sites see.** After the plan entries, `get_entitlements` adds
+one entry per entitlement from the matching grants, with `quantity: 1`.
+
+- An entitlement given by two grants appears once.
+- One also given by a plan appears again, once for each.
+- `update_on` is the organization's own, or the first of next month if it
+  has no subscription.
+
+**Monthly refresh.** An organization with only grants has no `update_on` of
+its own. On the 1st of each month `restore_organization` sends a cache
+invalidation for every such organization an active grant matches, so client
+sites reset its monthly resources.
+
+**Editing a grant.** Signals in `signals.py` send cache invalidations when a
+grant is saved or deleted, or its organizations or entitlements change.
+
+- They cover the organizations it matched both before and after the change,
+  so switching a grant off reaches everyone who lost it.
+- A bare `grant.organizations.clear()` is not handled. The admin adds and
+  removes instead.
+
+`EntitlementQuerySet.for_organization` returns the deduplicated union of
+plan and grant entitlements. Only the tests call it; the serializer builds
+its own list.
 
 ## Comped access
 
