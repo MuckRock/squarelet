@@ -381,10 +381,15 @@ in one of two ways:
 - The nightly sweep in `restore_organization` catches any the webhook missed,
   the day after `cancel_at`.
 
-Either way, `retire_subscription` (in `tasks.py`) closes out the local row:
-it deletes the paid lines and keeps any free ones, minus the Stripe ids.
+Either way, `retire_subscription` (in `tasks.py`) closes out the local row.
 This is the normal end of every cancelled subscription, not a function on
-its way out. `cancelled=True` with **no** date means "remove
+its way out.
+
+- Only a renewing subscription is cancelled as a whole, and free lines never
+  share one with paid lines, so in practice it deletes the row.
+- It would keep any free line it found, minus the Stripe ids. That only
+  matters for a row that mixes the two, which the `kind` migration (0086)
+  refused to create. `cancelled=True` with **no** date means "remove
 tonight". Write the pair only through `Cancellable.mark_cancelled` and
 `clear_cancellation`.
 
