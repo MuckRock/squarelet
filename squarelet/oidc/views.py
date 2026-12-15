@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 # Squarelet
 from squarelet.oidc.models import ClientProfile
-from squarelet.oidc.permissions import ScopePermission
+from squarelet.oidc.permissions import ScopePermission, ServiceAccountPermission
 
 
 class AuthorizeView(BaseAuthorizeView):
@@ -121,7 +121,7 @@ class OIDCRedirectURIUpdater(APIView):
     ```
     """
 
-    permission_classes = [ScopePermission | IsAdminUser]
+    permission_classes = [(ServiceAccountPermission & ScopePermission) | IsAdminUser]
 
     write_scopes = ("write_client_redirect_uris",)
 
