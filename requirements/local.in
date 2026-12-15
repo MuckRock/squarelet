@@ -3,10 +3,9 @@ Sphinx
 Werkzeug
 black
 coverage
-django-coverage-plugin
 django-test-plus
 factory-boy
-flake8
+isort
 pip-tools>=7.6.1
 pip-audit
 pylint

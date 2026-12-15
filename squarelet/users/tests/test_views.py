@@ -80,12 +80,14 @@ class TestSignupView:
 
         view = views.SignupView()
         view.request = request
-        sentinel = object()
-        form_invalid = mocker.patch.object(view, "form_invalid", return_value=sentinel)
+        form_response = object()
+        form_invalid = mocker.patch.object(
+            view, "form_invalid", return_value=form_response
+        )
 
         response = view.form_valid(form)
 
-        assert response is sentinel
+        assert response is form_response
         form_invalid.assert_called_once_with(form)
         assert "username" in form.errors
 
@@ -114,12 +116,14 @@ class TestSignupView:
 
         view = views.SignupView()
         view.request = request
-        sentinel = object()
-        form_invalid = mocker.patch.object(view, "form_invalid", return_value=sentinel)
 
+        form_response = object()
+        form_invalid = mocker.patch.object(
+            view, "form_invalid", return_value=form_response
+        )
         response = view.form_valid(form)
 
-        assert response is sentinel
+        assert response is form_response
         form_invalid.assert_called_once_with(form)
         assert "username" in form.errors
 
