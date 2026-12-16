@@ -533,7 +533,7 @@ def _update_member(user, odoo_id, vals, label, dry_run):
 
 def _unlink_departed_member(member, org, member_line_keys, dry_run):
     """Unlink a departed member and delete the plan lines they carried from the org."""
-    email = (member.get("email") or "").lower()
+    email = (member["email"] or "").lower()
     if dry_run:
         logger.info(
             "[DRY RUN] Would unlink departed member: %s (org: %s) and remove "
@@ -554,7 +554,7 @@ def _unlink_departed_member(member, org, member_line_keys, dry_run):
 
 def _flag_departed_member(member, org, dry_run):
     """Flag a departed member with today's date (soft departure)."""
-    email = (member.get("email") or "").lower()
+    email = (member["email"] or "").lower()
     if dry_run:
         logger.info(
             "[DRY RUN] Would flag departed member: %s (org: %s)", email, org.name
@@ -569,13 +569,13 @@ def _flag_departed_member(member, org, dry_run):
 
 def _is_departed(member, current_emails):
     """True if an Accounts-synced Odoo member is no longer in the org."""
-    primary = (member.get("email") or "").lower()
-    secondary = (member.get("x_studio_secondary_email") or "").lower()
+    primary = (member["email"] or "").lower()
+    secondary = (member["x_studio_secondary_email"] or "").lower()
     if not primary:
         return False
     if primary in current_emails or secondary in current_emails:
         return False
-    if not member.get("x_studio_muckrock_accounts", False):
+    if not member["x_studio_muckrock_accounts"]:
         logger.info("Member in Odoo but never on Accounts, skipping: %s", primary)
         return False
     return True
@@ -604,7 +604,7 @@ def remove_departed_members(
             continue
         if remove:
             _unlink_departed_member(member, org, member_line_keys, dry_run)
-        elif not member.get("x_studio_org_departed_date", False):
+        elif not member["x_studio_org_departed_date"]:
             _flag_departed_member(member, org, dry_run)
 
 
@@ -1046,7 +1046,7 @@ class Command(BaseCommand):
         logger.setLevel(logging.INFO)
         failed = False
         try:
-            _run_sync(kwargs["dry_run"], kwargs["remove_members"], kwargs.get("slug"))
+            _run_sync(kwargs["dry_run"], kwargs["remove_members"], kwargs["slug"])
         except Exception:
             failed = True
             logger.exception("Sync failed with an unhandled exception")
