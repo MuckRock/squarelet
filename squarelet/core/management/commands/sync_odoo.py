@@ -478,56 +478,18 @@ def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
 
 
 def _find_member(user):
-    """Find an existing Odoo contact for a Accounts user by account uuid
-    (globally unique), falling back to email ONLY for contacts not yet linked
-    to any account. Returns (odoo_id or None, matched_via_secondary).
-
-    The email fallback is filtered to contacts with an empty
-    x_studio_muckrock_accounts_uuid so that a contact already claimed by one
-    account can't be re-matched (and overwritten) by a different account that
-    happens to share an email — e.g. one person with two accounts from Accounts
-    under different emails. In that case the second account misses both the
-    uuid and the (uuid-filtered) email match and correctly creates its own
-    contact. Deduping those underlying accounts is handled upstream, not here."""
-    uuid_str = str(user.uuid)
-
-    # 1. Exact account match by uuid — unambiguous, one account = one contact
-    results = odoo_search(
-        "res.partner",
-        [
-            ["x_studio_muckrock_accounts_uuid", "=", uuid_str],
-            ["is_company", "=", False],
-        ],
-        ["id"],
-    )
-    if results:
-        return results[0]["id"], False
-
-    # 2. Fall back to email (primary, then secondary), but only for contacts
-    #    not yet linked to an account (no uuid) — first sync of a pre-existing
-    #    Odoo contact.
-    results = odoo_search(
-        "res.partner",
-        [
-            ["email", "=", user.email],
-            ["x_studio_muckrock_accounts_uuid", "=", False],
-            ["is_company", "=", False],
-        ],
-        ["id"],
-    )
-    if results:
-        return results[0]["id"], False
-    results = odoo_search(
-        "res.partner",
-        [
-            ["x_studio_secondary_email", "=", user.email],
-            ["x_studio_muckrock_accounts_uuid", "=", False],
-            ["is_company", "=", False],
-        ],
-        ["id"],
-    )
-    if results:
-        return results[0]["id"], True
+    """Odoo contact id for a user by uuid, else by email on an unlinked contact."""
+    unlinked = ["x_studio_muckrock_accounts_uuid", "=", False]
+    lookups = [
+        ([["x_studio_muckrock_accounts_uuid", "=", str(user.uuid)]], False),
+        ([["email", "=", user.email], unlinked], False),
+        ([["x_studio_secondary_email", "=", user.email], unlinked], True),
+    ]
+    for domain, via_secondary in lookups:
+        domain = domain + [["is_company", "=", False]]
+        results = odoo_search("res.partner", domain, ["id"])
+        if results:
+            return results[0]["id"], via_secondary
     return None, False
 
 
