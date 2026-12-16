@@ -164,7 +164,7 @@ def _changes(current, vals):
     return changes
 
 
-def diff_and_write(model, odoo_id, current, vals, label, dry_run):
+def diff_and_write(model, odoo_id, current, vals, label, *, dry_run):
     """Write vals to an Odoo record if any differ from current, logging the changes."""
     changes = _changes(current, vals)
     if not changes:
@@ -175,9 +175,6 @@ def diff_and_write(model, odoo_id, current, vals, label, dry_run):
         return
     odoo_write(model, [odoo_id], vals)
     logger.info("Updated %s", label)
-
-
-# --- Plan lines -------------------------------------------------------------
 
 
 def _source_id(line):
@@ -265,17 +262,6 @@ def _org_item_specs(org):
         for item in subscription.items.all():
             specs.append(_item_spec(item))
     return specs
-
-
-def _member_copies(org_lines, odoo_org_id):
-    """Org lines as a member carries them: the org's own lines sourced from the org."""
-    copies = []
-    for spec in org_lines:
-        copy = dict(spec)
-        if copy["x_source_id"] is False:
-            copy["x_source_id"] = odoo_org_id
-        copies.append(copy)
-    return copies
 
 
 def _spec_key(spec):
@@ -384,9 +370,6 @@ def _remove_member_lines(member_id, keys):
     return len(ids)
 
 
-# --- Orgs -------------------------------------------------------------------
-
-
 def _build_org_vals(org, sunlight_status, member_tag_ids):
     """Build the vals dict for a res.partner org record."""
     # Read the urls from the prefetch
@@ -435,7 +418,7 @@ def _update_org(org, odoo_id, vals, dry_run):
         else:
             del vals["category_id"]  # every member tag is already set
     label = f"org: {org.name} (Odoo ID {odoo_id})"
-    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
+    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run=dry_run)
 
 
 def _find_org_id(slug):
@@ -466,9 +449,6 @@ def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
     odoo_id = odoo_create("res.partner", vals)
     logger.info("Created org: %s", org.name)
     return odoo_id
-
-
-# --- Members ----------------------------------------------------------------
 
 
 def _find_member(user):
@@ -533,7 +513,7 @@ def _update_member(user, odoo_id, vals, label, dry_run):
                 vals["parent_id"],
             )
         del vals["parent_id"]  # never move a contact that already has an org
-    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
+    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run=dry_run)
 
 
 def _unlink_departed_member(member, org, member_line_keys, dry_run):
@@ -613,9 +593,6 @@ def remove_departed_members(
             _flag_departed_member(member, org, dry_run)
 
 
-# --- Individuals ------------------------------------------------------------
-
-
 def _sync_individual(org, dry_run):
     """Sync a solo subscriber's contact and only their personal (unsourced) lines."""
     user = org.user
@@ -662,9 +639,6 @@ def _build_individual_queryset():
             "subscriptions__items__plan_price__plan",
         )
     )
-
-
-# --- Sweeps -----------------------------------------------------------------
 
 
 def cancel_org(odoo_id, name, dry_run=False):
@@ -903,13 +877,16 @@ def _sync_members(org, odoo_org_id, member_lines, member_sources, dry_run):
 
 
 def _member_plan(desired_lines, odoo_org_id, collab_odoo_ids):
-    """Member copies of the org's lines, the sources they come from, and their keys."""
-    member_lines = _member_copies(desired_lines, odoo_org_id)
-    member_sources = {odoo_org_id} | collab_odoo_ids
+    """Org lines as members carry them (own lines sourced from org), sources, keys."""
+    member_lines = []
     member_line_keys = set()
-    for spec in member_lines:
-        member_line_keys.add(_spec_key(spec))
-    return member_lines, member_sources, member_line_keys
+    for spec in desired_lines:
+        copy = dict(spec)
+        if copy["x_source_id"] is False:
+            copy["x_source_id"] = odoo_org_id
+        member_lines.append(copy)
+        member_line_keys.add(_spec_key(copy))
+    return member_lines, {odoo_org_id} | collab_odoo_ids, member_line_keys
 
 
 def _sync_org(org, collaborative_data, dry_run, remove_members):
