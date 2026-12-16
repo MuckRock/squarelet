@@ -30,7 +30,7 @@ class ServiceAccountPermission(permissions.BasePermission):
     """
 
     def has_permission(self, request, view):
-        token = getattr(request, "auth", None)
+        token = request.auth
         return (
             token is not None
             and token.user_id is None
