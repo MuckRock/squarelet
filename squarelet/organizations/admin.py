@@ -159,9 +159,10 @@ class SubscriptionItemInline(StripeLinkMixin, admin.TabularInline):
         "quantity",
         "cancelled",
         "cancel_at",
+        "ends_on",
         "stripe_item_id",
     )
-    readonly_fields = fields
+    readonly_fields = tuple(field for field in fields if field != "ends_on")
     extra = 0
     can_delete = False
 
@@ -535,6 +536,7 @@ class OrganizationAdmin(VersionAdmin):
         "verified_journalist",
         "hub_eligible",
         "allow_auto_join",
+        "nonprofit",
         "max_users",
         "update_on",
         "billing_anchor",
@@ -791,9 +793,11 @@ class PlanAdmin(StripeLinkMixin, VersionAdmin):
         "auto_renew",
         "for_individuals",
         "for_groups",
+        "archived",
         "stripe_id_display",
         "slack_webhook_url",
     )
+    list_filter = ("archived", "public", "wix")
     readonly_fields = ("stripe_link",)
     search_fields = ("name", "description")
     autocomplete_fields = ("private_organizations", "entitlements")

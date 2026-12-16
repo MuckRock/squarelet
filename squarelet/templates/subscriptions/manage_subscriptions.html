@@ -1,5 +1,5 @@
 {% extends "layouts/sidebar_layout.html" %}
-{% load avatar humanize django_vite i18n crispy_forms_tags planinfo %}
+{% load avatar humanize django_vite i18n crispy_forms_tags %}
 {% load icon %}
 
 {% block title %}{{ organization.name }} | Manage Subscriptions{% endblock %}
@@ -90,8 +90,11 @@
                 <span class="subscription-detail">
                   <span class="icon">{% icon "calendar" %}</span>
                   <span>
-                    {{ sub.cancelled|yesno:_("Ends on,Renews on") }}
-                    <strong>{{ sub.next_date }}</strong>
+                    {% if sub.cancelled %}
+                      {% trans "Ends on" %} <strong>{{ sub.end_date }}</strong>
+                    {% else %}
+                      {% trans "Renews on" %} <strong>{{ sub.next_date }}</strong>
+                    {% endif %}
                   </span>
                 </span>
               {% endif %}
@@ -111,6 +114,12 @@
                   {% trans "Resubscribe" %}
                 </button>
               </form>
+            {% elif sub.kind == "one_off" and not sub.extended and sub.stripe_status == "active" and not sub.awaiting_payment %}
+              {% url subject|add:':extend-subscription' subject_slug sub.id as extend_url %}
+              <a href="{{ extend_url }}" class="btn ghost primary small">
+                {% icon "arrow-loop" %}
+                {% trans "Extend for another term" %}
+              </a>
             {% endif %}
           </div>
           {% for line in group.lines %}
@@ -118,6 +127,15 @@
               <div class="subscription-row">
                 <h3 class="{% if subject == "organizations" %}organization{% else %}professional{% endif %}">{{ line.plan.name }}</h3>
                 <div class="subscription-group">
+                  {% if line.ends_on and line.is_free %}
+                    <span class="subscription-detail">
+                      <span class="icon">{% icon "calendar" %}</span>
+                      <span>
+                        {% trans "Ends on" %}
+                        <strong>{{ line.ends_on }}</strong>
+                      </span>
+                    </span>
+                  {% endif %}
                   {% if sub.kind != "free" %}
                     <span class="subscription-detail">
                       <span class="icon">{% icon "tag" %}</span>

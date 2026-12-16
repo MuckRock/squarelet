@@ -9,26 +9,28 @@ from uuid import uuid4
 
 # Third Party
 import pytest
-from oidc_provider.models import Client
 
 # Squarelet
 from squarelet.organizations.choices import ChangeLogReason
 from squarelet.organizations.models import (
-    Entitlement,
     Invoice,
     Membership,
     Organization,
     Plan,
     SubscriptionItem,
 )
+from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG
 from squarelet.organizations.tests.factories import (
     ChargeFactory,
     InvoiceFactory,
     MembershipFactory,
     OrganizationFactory,
     PlanFactory,
+    PlanPriceFactory,
     SubscriptionItemFactory,
+    for_sale,
 )
+from squarelet.services.tests.factories import ServiceFactory
 from squarelet.users.tests.factories import UserFactory
 
 
@@ -382,7 +384,8 @@ def test_joining_a_live_subscription_settles_the_charge(mocker):
     )
 
     SubscriptionItem.objects.start(
-        organization=organization, plan=PlanFactory(name="Joining Plan", base_price=30)
+        organization=organization,
+        plan=for_sale(PlanFactory(name="Joining Plan", base_price=30)),
     )
 
     settle.assert_called_once_with(updated)
@@ -416,7 +419,7 @@ class TestWhereANewLineGoes:
 
         item, _ = SubscriptionItem.objects.start(
             organization=leaving.organization,
-            plan=PlanFactory(name="Arriving Plan", base_price=100),
+            plan=for_sale(PlanFactory(name="Arriving Plan", base_price=100)),
         )
 
         assert item.subscription != leaving
@@ -428,7 +431,9 @@ class TestWhereANewLineGoes:
 
         item, _ = SubscriptionItem.objects.start(
             organization=leaving.organization,
-            plan=PlanFactory(name="Free Arrival", base_price=0, price_per_user=0),
+            plan=for_sale(
+                PlanFactory(name="Free Arrival", base_price=0, price_per_user=0)
+            ),
         )
 
         assert item.subscription.kind == "free"
@@ -438,12 +443,12 @@ class TestWhereANewLineGoes:
         organization = OrganizationFactory()
         first, _ = SubscriptionItem.objects.start(
             organization=organization,
-            plan=PlanFactory(name="Free One", base_price=0, price_per_user=0),
+            plan=for_sale(PlanFactory(name="Free One", base_price=0, price_per_user=0)),
         )
 
         second, _ = SubscriptionItem.objects.start(
             organization=organization,
-            plan=PlanFactory(name="Free Two", base_price=0, price_per_user=0),
+            plan=for_sale(PlanFactory(name="Free Two", base_price=0, price_per_user=0)),
         )
 
         assert second.subscription == first.subscription
@@ -452,7 +457,7 @@ class TestWhereANewLineGoes:
         """Anchoring it to the billing day would end it at the next anchor."""
         start = mocker.patch("squarelet.organizations.models.Subscription.start")
         organization = OrganizationFactory(billing_anchor=date(2026, 9, 1))
-        plan = PlanFactory(name="Pack", base_price=25)
+        plan = for_sale(PlanFactory(name="Pack", base_price=25))
         plan.auto_renew = False
         plan.save()
 
@@ -465,7 +470,8 @@ class TestWhereANewLineGoes:
         organization = OrganizationFactory(billing_anchor=date(2026, 9, 1))
 
         SubscriptionItem.objects.start(
-            organization=organization, plan=PlanFactory(name="Paid", base_price=25)
+            organization=organization,
+            plan=for_sale(PlanFactory(name="Paid", base_price=25)),
         )
 
         assert start.call_args.kwargs["anchor_day"] == 1
@@ -477,7 +483,7 @@ class TestWhereANewLineGoes:
 
         SubscriptionItem.objects.start(
             organization=organization,
-            plan=PlanFactory(name="Paid Annual", base_price=250, annual=True),
+            plan=for_sale(PlanFactory(name="Paid Annual", base_price=250, annual=True)),
         )
 
         assert start.call_args.kwargs["anchor_day"] is None
@@ -486,7 +492,7 @@ class TestWhereANewLineGoes:
         organization = OrganizationFactory()
         packs = []
         for name in ("Pack One", "Pack Two"):
-            plan = PlanFactory(name=name, base_price=25)
+            plan = for_sale(PlanFactory(name=name, base_price=25))
             plan.auto_renew = False
             plan.save()
             item, _ = SubscriptionItem.objects.start(
@@ -510,7 +516,7 @@ class TestWhereANewLineGoes:
 
         SubscriptionItem.objects.start(
             organization=item.subscription.organization,
-            plan=PlanFactory(name="Second Plan", base_price=100),
+            plan=for_sale(PlanFactory(name="Second Plan", base_price=100)),
         )
 
         assert item.subscription.items.count() == 2
@@ -532,7 +538,7 @@ def test_a_free_plan_still_announces_itself(mocker):
 
     SubscriptionItem.objects.start(
         organization=OrganizationFactory(),
-        plan=PlanFactory(name="Free Tier", base_price=0, price_per_user=0),
+        plan=for_sale(PlanFactory(name="Free Tier", base_price=0, price_per_user=0)),
     )
 
     notify.assert_called_once()
@@ -555,8 +561,16 @@ class TestSubscriptionItemQuerySet(TestCase):
     def test_sunlight_active_count_basic(self):
         """Test count returns correct number of active Sunlight subscriptions"""
         # Create Sunlight plans
-        sunlight_plan1 = PlanFactory(slug="sunlight-essential-monthly", wix=True)
-        sunlight_plan2 = PlanFactory(slug="sunlight-enhanced-annual", wix=True)
+        sunlight_plan1 = PlanFactory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
+        sunlight_plan2 = PlanFactory(
+            slug="sunlight-enhanced-annual",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create active subscriptions
         SubscriptionItemFactory(plan=sunlight_plan1, subscription__cancelled=False)
@@ -569,7 +583,11 @@ class TestSubscriptionItemQuerySet(TestCase):
     @pytest.mark.django_db
     def test_sunlight_active_count_includes_cancelled(self):
         """cancelled=True means pending cancellation — still counts toward limit."""
-        sunlight_plan = PlanFactory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = PlanFactory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create active and pending-cancellation subscriptions
         SubscriptionItemFactory(plan=sunlight_plan, subscription__cancelled=False)
@@ -583,8 +601,16 @@ class TestSubscriptionItemQuerySet(TestCase):
     @pytest.mark.django_db
     def test_sunlight_active_count_excludes_non_wix(self):
         """Test count excludes Sunlight plans with wix=False"""
-        sunlight_wix = PlanFactory(slug="sunlight-essential-monthly", wix=True)
-        sunlight_no_wix = PlanFactory(slug="sunlight-enhanced-annual", wix=False)
+        sunlight_wix = PlanFactory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
+        sunlight_no_wix = PlanFactory(
+            slug="sunlight-enhanced-annual",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=False,
+        )
 
         SubscriptionItemFactory(plan=sunlight_wix, subscription__cancelled=False)
         SubscriptionItemFactory(plan=sunlight_no_wix, subscription__cancelled=False)
@@ -593,9 +619,30 @@ class TestSubscriptionItemQuerySet(TestCase):
         assert count == 1
 
     @pytest.mark.django_db
+    def test_sunlight_active_count_excludes_other_services(self):
+        """Wix syncs other services too; only Sunlight's count toward its cap."""
+        sunlight = PlanFactory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
+        other = PlanFactory(
+            slug="other-wix-plan", service=ServiceFactory(slug="muckrock"), wix=True
+        )
+
+        SubscriptionItemFactory(plan=sunlight, subscription__cancelled=False)
+        SubscriptionItemFactory(plan=other, subscription__cancelled=False)
+
+        assert SubscriptionItem.objects.sunlight_active_count() == 1
+
+    @pytest.mark.django_db
     def test_sunlight_active_count_mixed_subscriptions(self):
         """Test count with mix of Sunlight and non-Sunlight subscriptions"""
-        sunlight_plan = PlanFactory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = PlanFactory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
         regular_plan = PlanFactory(slug="professional", wix=False)
 
         # Create mix of subscriptions (cancelled Sunlight still counts)
@@ -678,6 +725,26 @@ class TestPlanQuerySet(TestCase):
         assert group_plan not in choices
 
     @pytest.mark.django_db
+    def test_choices_leave_out_a_pack_the_organization_holds(self):
+        """A pack is sold only alongside a base plan, so holding one (as a
+        comp's decomposed blocks) must not offer it as a plan of its own."""
+        organization = OrganizationFactory()
+        pack = Plan.objects.filter(slug="scoutpost-credit-pack").first()
+        if pack is None:
+            pack = PlanFactory(slug="scoutpost-credit-pack", public=False)
+        held_plan = PlanFactory(public=False)
+        for plan in (pack, held_plan):
+            SubscriptionItemFactory(
+                subscription__organization=organization,
+                subscription__kind="free",
+                plan=plan,
+            )
+
+        choices = Plan.objects.choices(organization)
+        assert pack not in choices
+        assert held_plan in choices
+
+    @pytest.mark.django_db
     def test_free(self):
         """free() returns plans with zero price"""
 
@@ -687,202 +754,6 @@ class TestPlanQuerySet(TestCase):
         free_plans = Plan.objects.free()
         assert free_plan in free_plans
         assert paid_plan not in free_plans
-
-
-class TestEntitlementQuerySet(TestCase):
-    """Unit tests for Entitlement queryset"""
-
-    @pytest.mark.django_db
-    def test_get_viewable_staff(self):
-        """Staff users can view all entitlements"""
-
-        staff_user = UserFactory(is_staff=True)
-        client = Client.objects.create(
-            name="Test Client", owner=staff_user, client_id="client-staff"
-        )
-        public_plan = PlanFactory(public=True)
-        private_plan = PlanFactory(public=False)
-
-        public_entitlement = Entitlement.objects.create(
-            name="Public Feature Staff", slug="public-feature-staff", client=client
-        )
-        public_entitlement.plans.add(public_plan)
-
-        private_entitlement = Entitlement.objects.create(
-            name="Private Feature Staff", slug="private-feature-staff", client=client
-        )
-        private_entitlement.plans.add(private_plan)
-
-        viewable = Entitlement.objects.get_viewable(staff_user)
-        assert public_entitlement in viewable
-        assert private_entitlement in viewable
-
-    @pytest.mark.django_db
-    def test_get_viewable_authenticated(self):
-        """Authenticated users can view public entitlements"""
-
-        user = UserFactory()
-        other_user = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=user, client_id="client-auth1"
-        )
-        other_client = Client.objects.create(
-            name="Other Client", owner=other_user, client_id="client-auth2"
-        )
-        public_plan = PlanFactory(public=True)
-        private_plan = PlanFactory(public=False)
-
-        public_entitlement = Entitlement.objects.create(
-            name="Public Feature Auth", slug="public-feature-auth", client=client
-        )
-        public_entitlement.plans.add(public_plan)
-
-        private_entitlement = Entitlement.objects.create(
-            name="Private Feature Auth",
-            slug="private-feature-auth",
-            client=other_client,
-        )
-        private_entitlement.plans.add(private_plan)
-
-        viewable = Entitlement.objects.get_viewable(user)
-        assert public_entitlement in viewable
-        assert private_entitlement not in viewable
-
-    @pytest.mark.django_db
-    def test_get_viewable_anonymous(self):
-        """Anonymous users can view public entitlements"""
-
-        anonymous = AnonymousUser()
-        owner = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=owner, client_id="client-anon"
-        )
-        public_plan = PlanFactory(public=True)
-        private_plan = PlanFactory(public=False)
-
-        public_entitlement = Entitlement.objects.create(
-            name="Public Feature Anon", slug="public-feature-anon", client=client
-        )
-        public_entitlement.plans.add(public_plan)
-
-        private_entitlement = Entitlement.objects.create(
-            name="Private Feature Anon", slug="private-feature-anon", client=client
-        )
-        private_entitlement.plans.add(private_plan)
-
-        viewable = Entitlement.objects.get_viewable(anonymous)
-        assert public_entitlement in viewable
-        assert private_entitlement not in viewable
-
-    @pytest.mark.django_db
-    def test_get_public(self):
-        """get_public returns only public entitlements"""
-
-        owner = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=owner, client_id="client-public"
-        )
-        public_plan = PlanFactory(public=True)
-        private_plan = PlanFactory(public=False)
-
-        public_entitlement = Entitlement.objects.create(
-            name="Public Feature Public", slug="public-feature-public", client=client
-        )
-        public_entitlement.plans.add(public_plan)
-
-        private_entitlement = Entitlement.objects.create(
-            name="Private Feature Public", slug="private-feature-public", client=client
-        )
-        private_entitlement.plans.add(private_plan)
-
-        public = Entitlement.objects.get_public()
-        assert public_entitlement in public
-        assert private_entitlement not in public
-
-    @pytest.mark.django_db
-    def test_get_subscribed_authenticated(self):
-        """Authenticated users can view entitlements they're subscribed to"""
-
-        user = UserFactory()
-        org = OrganizationFactory()
-        MembershipFactory(user=user, organization=org)
-
-        owner = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=owner, client_id="client-subscribed"
-        )
-
-        plan = PlanFactory()
-        entitlement = Entitlement.objects.create(
-            name="Subscribed Feature", slug="subscribed-feature-auth", client=client
-        )
-        entitlement.plans.add(plan)
-        # Create subscription to associate plan with org
-        SubscriptionItemFactory(subscription__organization=org, plan=plan)
-
-        unrelated_entitlement = Entitlement.objects.create(
-            name="Unrelated Feature", slug="unrelated-feature-auth", client=client
-        )
-
-        subscribed = Entitlement.objects.get_subscribed(user)
-        assert entitlement in subscribed
-        assert unrelated_entitlement not in subscribed
-
-    @pytest.mark.django_db
-    def test_get_subscribed_anonymous(self):
-        """Anonymous users get empty queryset"""
-
-        anonymous = AnonymousUser()
-        owner = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=owner, client_id="client-subscribed-anon"
-        )
-        Entitlement.objects.create(
-            name="Feature", slug="feature-subscribed-anon", client=client
-        )
-
-        subscribed = Entitlement.objects.get_subscribed(anonymous)
-        assert subscribed.count() == 0
-
-    @pytest.mark.django_db
-    def test_get_owned_authenticated(self):
-        """Authenticated users can view entitlements they own via client"""
-
-        user = UserFactory()
-        other_user = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=user, client_id="client-owned1"
-        )
-        other_client = Client.objects.create(
-            name="Other Client", owner=other_user, client_id="client-owned2"
-        )
-
-        owned_entitlement = Entitlement.objects.create(
-            name="Owned Feature", slug="owned-feature-auth", client=client
-        )
-        unowned_entitlement = Entitlement.objects.create(
-            name="Unowned Feature", slug="unowned-feature-auth", client=other_client
-        )
-
-        owned = Entitlement.objects.get_owned(user)
-        assert owned_entitlement in owned
-        assert unowned_entitlement not in owned
-
-    @pytest.mark.django_db
-    def test_get_owned_anonymous(self):
-        """Anonymous users get empty queryset"""
-
-        anonymous = AnonymousUser()
-        owner = UserFactory()
-        client = Client.objects.create(
-            name="Test Client", owner=owner, client_id="client-owned-anon"
-        )
-        Entitlement.objects.create(
-            name="Feature", slug="feature-owned-anon", client=client
-        )
-
-        owned = Entitlement.objects.get_owned(anonymous)
-        assert owned.count() == 0
 
 
 class TestInvoiceQuerySet(TestCase):
@@ -965,3 +836,29 @@ class TestInvoiceQuerySet(TestCase):
 
         # 15-day grace period should find all 9 invoices
         assert Invoice.objects.overdue(grace_period_days=15).count() == 9
+
+
+@pytest.mark.django_db()
+class TestPaidLines:
+    """`paid()` agrees with `is_free`: the price decides, not the plan."""
+
+    @pytest.mark.parametrize(
+        "amount, base_price, paid",
+        [
+            (2000, 0, True),
+            (0, 20, False),
+        ],
+    )
+    def test_paid_matches_is_free(self, amount, base_price, paid):
+        plan = PlanFactory(base_price=base_price, price_per_user=0)
+        item = SubscriptionItemFactory(
+            plan=plan,
+            plan_price=PlanPriceFactory(
+                plan=plan,
+                amount=amount,
+                label="comped" if amount == 0 else "standard",
+            ),
+        )
+
+        assert item.is_free is not paid
+        assert SubscriptionItem.objects.paid().filter(pk=item.pk).exists() is paid

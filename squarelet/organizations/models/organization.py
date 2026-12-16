@@ -328,6 +328,12 @@ class Organization(AvatarMixin, models.Model):
         ),
     )
 
+    nonprofit = models.BooleanField(
+        _("non-profit"),
+        default=False,
+        help_text=_("This organization is eligible for non-profit plan pricing."),
+    )
+
     client_stats = models.JSONField(
         _("client stats"),
         default=dict,
@@ -544,9 +550,16 @@ class Organization(AvatarMixin, models.Model):
 
     @transaction.atomic
     def add_subscription(  # pylint: disable=too-many-positional-arguments
-        self, plan, max_users, user, token=None, payment_method=None, nonprofit=False
+        self,
+        plan,
+        max_users,
+        user,
+        token=None,
+        payment_method=None,
+        nonprofit=False,
+        interval=None,
     ):
-        """Add a new subscription to a plan.
+        """Add a new subscription to a plan, at `interval` if given.
 
         Raises SubscriptionError if the org already pays for this plan's tier,
         cancelled or not.  A cancelled line still occupies it: `unique_together`
@@ -589,6 +602,7 @@ class Organization(AvatarMixin, models.Model):
             payment_method=payment_method,
             quantity=max_users,
             nonprofit=nonprofit,
+            interval=interval,
         )
 
         if is_first and stripe_subscription:
@@ -702,6 +716,23 @@ class Organization(AvatarMixin, models.Model):
             if plan.wix:
                 self._dispatch_wix_unsync(plan)
         return plans
+
+    @transaction.atomic
+    def extend_subscription(self, subscription, user=None):
+        """Run a one-time purchase for one more term, logged per plan.
+
+        Returns the new end date.
+        """
+        for line in subscription.items.select_related("plan"):
+            self.change_logs.create(
+                user=user,
+                reason=ChangeLogReason.updated,
+                from_plan=line.plan,
+                from_max_users=line.quantity,
+                to_plan=line.plan,
+                to_max_users=line.quantity,
+            )
+        return subscription.extend()
 
     def modify_subscription(self, old_plan, new_plan, user, quantity=None):
         """Upgrade or downgrade from `old_plan` to `new_plan`, in place.

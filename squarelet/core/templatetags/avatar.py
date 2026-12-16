@@ -15,8 +15,8 @@ def avatar(profile_or_org, size=45):
     else:
         src = User.default_avatar
     return format_html(
-        '<div class="_cls-avatar"><img width="{size}" height="{size}" src="{src}">'
-        "</div>",
+        '<span class="_cls-avatar"><img width="{size}" height="{size}" src="{src}">'
+        "</span>",
         size=size,
         src=src,
     )

@@ -16,11 +16,23 @@ class OidcOauth2Authentication(authentication.BaseAuthentication):
             return None
 
         try:
-            oauth2_token = Token.objects.get(access_token=access_token)
+            oauth2_token = Token.objects.select_related("client").get(
+                access_token=access_token
+            )
         except Token.DoesNotExist:
             raise exceptions.AuthenticationFailed("The oauth2 token is invalid")
 
         if oauth2_token.has_expired():
             raise exceptions.AuthenticationFailed("The oauth2 token has expired")
+
+        if (
+            oauth2_token.user_id is None
+            and oauth2_token.client.client_type != "confidential"
+        ):
+            # The token endpoint never checks a public client's secret, so its
+            # client ID alone is enough to get a client credentials token.
+            raise exceptions.AuthenticationFailed(
+                "Client credentials tokens require a confidential client"
+            )
 
         return oauth2_token.user, oauth2_token

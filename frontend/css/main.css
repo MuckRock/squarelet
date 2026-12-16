@@ -1194,6 +1194,24 @@ button._cls-navItem:hover {
   gap: 5px;
 }
 
+._cls-navItems._cls-accountItems  {
+  gap: 0.5em;
+}
+
+/*
+ * Centering would float the smaller Sign in above Sign up's baseline.
+ * Organizations stays centered because its icon skews its baseline.
+ */
+a._cls-navItem._cls-signUp,
+a._cls-navItem._cls-signIn {
+  align-self: baseline;
+}
+
+a._cls-navItem._cls-signIn {
+  font-size: var(--font-sm);
+  font-weight: 400;
+}
+
 ._cls-servicesDropdown {
   position: relative;
 }
@@ -1207,12 +1225,13 @@ button._cls-navItem:hover {
   position: absolute;
   top: 100%;
   left: 0;
-  min-width: 320px;
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 5rem);
+  overflow-y: auto;
   background: var(--white);
   border: 1px solid var(--gray-2);
   border-radius: var(--radius-3);
   box-shadow: var(--shadow-2);
-  padding: 0.5rem;
   margin-top: 0.25rem;
   z-index: var(--z-dropdown);
 }
@@ -1221,10 +1240,42 @@ button._cls-navItem:hover {
   display: block;
 }
 
+._cls-servicesGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+._cls-servicesGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem 0.5rem;
+}
+
+._cls-servicesGroupSecondary {
+  background: var(--gray-1);
+  border-left: 1px solid var(--gray-2);
+}
+
+._cls-servicesHeading {
+  margin: 0;
+  padding: 0 0.75rem;
+  color: var(--gray-4);
+  font-size: var(--font-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+._cls-servicesList {
+  display: flex;
+  flex-direction: column;
+}
+
 ._cls-serviceItem {
   display: flex;
   gap: 0.75rem;
-  padding: 0.75rem;
+  padding: 0.625rem 0.75rem;
   border-radius: var(--radius-2);
   text-decoration: none;
   color: var(--gray-5);
@@ -1234,6 +1285,11 @@ button._cls-navItem:hover {
 
 ._cls-serviceItem:hover {
   background: var(--blue-1);
+  text-decoration: none;
+}
+
+._cls-servicesGroupSecondary ._cls-serviceItem:hover {
+  background: var(--blue-2);
 }
 
 ._cls-serviceItem img {
@@ -1248,10 +1304,32 @@ button._cls-navItem:hover {
   margin-bottom: 0.125rem;
 }
 
+._cls-serviceItem:hover ._cls-serviceName {
+  color: var(--blue-5);
+}
+
+._cls-serviceItem ._cls-serviceProvider {
+  font-size: var(--font-xs, 0.75rem);
+  font-weight: 600;
+  color: var(--gray-4);
+  margin-bottom: 0.25rem;
+}
+
 ._cls-serviceItem ._cls-serviceDescription {
   font-size: var(--font-sm);
   color: var(--gray-4);
   line-height: 1.3;
+}
+
+@media (max-width: 36rem) {
+  ._cls-servicesGrid {
+    grid-template-columns: 1fr;
+  }
+
+  ._cls-servicesGroupSecondary {
+    border-left: none;
+    border-top: 1px solid var(--gray-2);
+  }
 }
 
 /* Organizations dropdown */
@@ -1339,6 +1417,85 @@ button._cls-navItem:hover {
   font-size: var(--font-sm);
   justify-content: center;
 }
+
+/* Account dropdown */
+._cls-accountDropdown {
+  position: relative;
+}
+
+._cls-accountToggle {
+  cursor: pointer;
+}
+
+._cls-accountMenu {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  min-width: 12rem;
+  background: var(--white);
+  border: 1px solid var(--gray-2);
+  border-radius: var(--radius-3);
+  box-shadow: var(--shadow-2);
+  padding: 0.5rem;
+  margin-top: 0.25rem;
+  z-index: var(--z-dropdown);
+}
+
+._cls-accountDropdown[data-open="true"] ._cls-accountMenu {
+  display: block;
+}
+
+a._cls-accountItem,
+button._cls-accountItem {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: none;
+  border-radius: var(--radius-2);
+  background: transparent;
+  color: var(--gray-5);
+  font-family: var(--font-sans);
+  font-size: var(--font-md, 16px);
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  transition: background 0.2s ease;
+}
+
+a._cls-accountItem:hover,
+button._cls-accountItem:hover {
+  background: var(--blue-1);
+  color: var(--gray-5);
+  text-decoration: none;
+}
+
+._cls-staffActions {
+  margin: 0.25rem 0;
+  padding: 0.25rem;
+  border-radius: var(--radius-2);
+  background: var(--orange-1);
+  
+  & a._cls-accountItem:hover,
+  & button._cls-accountItem:hover {
+    background: var(--orange-2);
+    color: var(--orange-5);
+  }
+}
+
+._cls-staffActionsHeading {
+  margin: 0;
+  padding: 0.25rem 0.75rem 0.125rem;
+  color: var(--orange-4);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.cls-staffActions 
 
 ._cls-profDropdown._cls-active ._cls-avatar {
   background: #f1f1f1;

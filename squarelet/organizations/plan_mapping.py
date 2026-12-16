@@ -136,8 +136,23 @@ LEGACY_PLAN_MAP = {
 # Plans the migration leaves on their legacy rows.
 DEFERRED_SLUGS = set()
 
+# The Service Sunlight Research Center plans are marketed under, as production
+# names it; it decides which plans count toward the Sunlight subscription cap.
+SUNLIGHT_SERVICE_SLUG = "sunlight-research-desk"
+
 # Bills at both cadences, which one map entry cannot say.
 COHORT_SLUG = "election-accountability-cohort"
+
+# Every pack plan, as 0082 seeds them: what decides "is this a pack?".
+# PACK_DECOMPOSITION lists only the packs a legacy plan becomes, so a pack
+# missing from it would get the tier reshape and grant nothing.
+PACK_SLUGS = frozenset(
+    {
+        "muckrock-request-pack",
+        "documentcloud-credit-pack",
+        "scoutpost-credit-pack",
+    }
+)
 
 # Which pack a legacy plan's resource blocks become, for the plans production
 # has block-holders on; the migration refuses any other.

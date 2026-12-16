@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% load django_vite i18n %}
+
+{% block title %}{% trans "Users" %}{% endblock %}
+
+{% block vite %}
+{{ block.super }}
+{% vite_asset "frontend/views/kpi_dashboard.ts" %}
+{% endblock vite %}
+
+{% block content %}
+<article class="dashboard-page">
+  {% include "statistics/_nav.html" %}
+  <header>
+    <h1>{% trans "Users" %}</h1>
+    <p>{% trans "Logins to MuckRock services through Squarelet. Charts show complete months; refreshed hourly." %}</p>
+  </header>
+  {{ activity|json_script:"kpi-activity" }}
+  <div id="kpi-dashboard"></div>
+</article>
+{% endblock content %}

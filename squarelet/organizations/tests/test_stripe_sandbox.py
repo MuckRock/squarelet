@@ -21,6 +21,7 @@ from django.utils.text import slugify
 
 # Standard Library
 import time
+from datetime import date, timedelta
 from uuid import uuid4
 
 # Third Party
@@ -28,7 +29,7 @@ import pytest
 import stripe
 
 # Squarelet
-from squarelet.organizations.models import Subscription, SubscriptionItem
+from squarelet.organizations.models import PlanPrice, Subscription, SubscriptionItem
 from squarelet.organizations.models.payment import _proration_for
 from squarelet.organizations.payments.exceptions import SubscriptionError
 
@@ -57,7 +58,7 @@ def sandbox(settings):
     settings.STRIPE_SECRET_KEY = key
     stripe.api_key = key
 
-    created = {"subscriptions": [], "customers": [], "plans": []}
+    created = {"subscriptions": [], "customers": [], "prices": []}
     yield created
 
     # Subscriptions first: a customer cannot be deleted out from under one.
@@ -71,56 +72,54 @@ def sandbox(settings):
             stripe.Customer.delete(customer_id)
         except stripe.StripeError:
             pass
-    for plan in created["plans"]:
+    # Stripe keeps Prices for good, and a Product while it has any, so both
+    # are retired instead.
+    for price in created["prices"]:
         try:
-            plan.delete_stripe_plan()
+            stripe.Price.modify(price.stripe_price_id, active=False)
+            stripe.Product.modify(price.plan.stripe_product_id, active=False)
         except stripe.StripeError:
             pass
 
 
-def paid_plan(plan_factory, sandbox, price=25):
-    """A plan that exists on Stripe, named uniquely for this run.
+def paid_plan(plan_factory, sandbox, price=25, annual=False):
+    """A plan with a list price that exists on Stripe, unique to this run.
 
     Unique because Stripe objects outlive the test: reusing a name would
-    silently adopt a plan a previous run created at a different price, and
+    silently adopt a Price a previous run created at a different amount, and
     the assertions here are about amounts.
-
-    This is the one place that knows *what* the branch bills against.  Once
-    the stack moves subscriptions onto PlanPrice, this becomes
-    `PlanPrice.ensure_stripe_price()`; nothing else below should need to
-    change.
     """
     name = f"Sandbox {uuid4().hex[:8]}"
     plan = plan_factory(
-        name=name, slug=slugify(name), base_price=price, price_per_user=0
+        name=name, slug=slugify(name), base_price=price, price_per_user=0, annual=annual
     )
-    plan.make_stripe_plan()
-    sandbox["plans"].append(plan)
+    plan_price = PlanPrice.objects.create(
+        plan=plan,
+        interval="annual" if annual else "monthly",
+        label="standard",
+        amount=price * 100,
+    )
+    plan_price.ensure_stripe_price()
+    sandbox["prices"].append(plan_price)
     return plan
 
 
-def tiered_plan(plan_factory, sandbox):
-    """A legacy group plan, billed the way the real ones are.
-
-    `billing_scheme: tiered` with `tiers_mode: graduated`: a flat amount up
-    to `minimum_users`, then per block beyond it.  Quantity *selects* a tier
-    here.  Every new PlanPrice is `per_unit`, where quantity *multiplies* -
-    reading one as the other overcharges a five-seat subscriber fivefold,
-    which is the largest single risk in this migration and the reason these
-    assert amounts rather than price ids.
-    """
-    name = f"Sandbox Tiered {uuid4().hex[:8]}"
-    plan = plan_factory(
-        name=name,
-        slug=slugify(name),
-        for_groups=True,
-        minimum_users=5,
-        base_price=100,
-        price_per_user=10,
-    )
-    plan.make_stripe_plan()
-    sandbox["plans"].append(plan)
+def free_plan(plan_factory):
+    """A plan whose price costs nothing, so it never reaches Stripe."""
+    name = f"Sandbox Free {uuid4().hex[:8]}"
+    plan = plan_factory(name=name, slug=slugify(name), base_price=0, price_per_user=0)
+    PlanPrice.objects.create(plan=plan, interval="monthly", label="standard", amount=0)
     return plan
+
+
+def priced_plan(plan_price_factory, amount=4_000):
+    """A plan sold against a Stripe Price, named uniquely for this run."""
+    name = f"Sandbox Priced {uuid4().hex[:8]}"
+    price = plan_price_factory(
+        plan__name=name, plan__slug=slugify(name), amount=amount, stripe_price_id=""
+    )
+    price.ensure_stripe_price()
+    return price
 
 
 def invoice_total(subscription_id):
@@ -168,6 +167,25 @@ def stripe_prices(subscription_id):
     return {i["price"]["id"] for i in live["items"]["data"]}
 
 
+class TestAPriceStripeNeverMade:
+    """Made on Stripe after the plan commits, a price can miss Stripe."""
+
+    def test_it_is_made_and_billed_at_the_sale(
+        self, organization_factory, plan_factory, sandbox
+    ):
+        name = f"Sandbox Unmade {uuid4().hex[:8]}"
+        plan = plan_factory(name=name, slug=slugify(name), base_price=25)
+        plan.prices.create(interval="monthly", label="standard", amount=2_500)
+        organization = organization_factory()
+        with_card(organization, sandbox)
+
+        item = start(organization, plan, sandbox)
+        sandbox["prices"].append(item.plan_price)
+
+        assert item.plan_price.stripe_price_id.startswith("price_")
+        assert invoice_total(item.subscription.subscription_id) == 2_500
+
+
 class TestAddingASecondPlan:
     """The failure a customer hits first after the split deploys."""
 
@@ -189,12 +207,13 @@ class TestAddingASecondPlan:
         SubscriptionItem.objects.filter(pk=first.pk).update(stripe_item_id="")
 
         second_plan = paid_plan(plan_factory, sandbox, price=40)
-        start(organization, second_plan, sandbox)
+        second = start(organization, second_plan, sandbox)
 
         subscription_id = first.subscription.subscription_id
+        first.refresh_from_db()
         assert stripe_prices(subscription_id) == {
-            first.plan.stripe_id,
-            second_plan.stripe_id,
+            first.stripe_price_id,
+            second.stripe_price_id,
         }
 
     def test_a_new_subscription_starts_identified(
@@ -246,7 +265,9 @@ class TestChangingAPlan:
         item.modify(new_plan)
 
         assert item.subscription.subscription_id == subscription_id
-        assert stripe_prices(subscription_id) == {new_plan.stripe_id}
+        item.refresh_from_db()
+        assert stripe_prices(subscription_id) == {item.stripe_price_id}
+        assert item.plan == new_plan
 
     def test_moving_to_a_free_plan_is_refused_and_billing_carries_on(
         self, organization_factory, plan_factory, sandbox
@@ -256,17 +277,9 @@ class TestChangingAPlan:
         with_card(organization, sandbox)
         item = start(organization, paid_plan(plan_factory, sandbox), sandbox)
         subscription_id = item.subscription.subscription_id
-        free_name = f"Sandbox Free {uuid4().hex[:8]}"
 
         with pytest.raises(SubscriptionError, match="never share a subscription"):
-            item.modify(
-                plan_factory(
-                    name=free_name,
-                    slug=slugify(free_name),
-                    base_price=0,
-                    price_per_user=0,
-                )
-            )
+            item.modify(free_plan(plan_factory))
 
         assert stripe.Subscription.retrieve(subscription_id).status == "active"
 
@@ -292,7 +305,8 @@ class TestRemovingOnePlan:
         assert leaving.cancel(proration_date=moment) is True
 
         assert credit > 0
-        assert stripe_prices(subscription_id) == {staying.plan.stripe_id}
+        staying.refresh_from_db()
+        assert stripe_prices(subscription_id) == {staying.stripe_price_id}
         upcoming = stripe.Invoice.create_preview(
             customer=organization.customer().customer_id, subscription=subscription_id
         )
@@ -337,33 +351,24 @@ class TestRemovingOnePlan:
 class TestWhatTheCustomerIsCharged:
     """Identity is not enough: the amount is the thing that can be wrong."""
 
-    def test_a_tiered_plan_at_its_minimum_bills_the_flat_amount(
+    def test_quantity_multiplies_a_per_unit_price(
         self, organization_factory, plan_factory, sandbox
     ):
-        """Quantity selects the tier; it does not multiply it.
+        """Every price is per unit: seven $10 packs are $70.
 
-        Five seats on a $100 plan with a five-seat minimum is $100, not
-        $500.  Most group subscribers sit exactly here.
+        Legacy plans were tiered, where quantity selected a tier rather than
+        multiplying; reading one as the other misbills by the quantity.
         """
         organization = organization_factory()
         with_card(organization, sandbox)
         item = start(
-            organization, tiered_plan(plan_factory, sandbox), sandbox, quantity=5
+            organization,
+            paid_plan(plan_factory, sandbox, price=10),
+            sandbox,
+            quantity=7,
         )
 
-        assert invoice_total(item.subscription.subscription_id) == 100_00
-
-    def test_a_tiered_plan_above_its_minimum_bills_per_block(
-        self, organization_factory, plan_factory, sandbox
-    ):
-        """$100 base, then $10 for each block past the fifth."""
-        organization = organization_factory()
-        with_card(organization, sandbox)
-        item = start(
-            organization, tiered_plan(plan_factory, sandbox), sandbox, quantity=7
-        )
-
-        assert invoice_total(item.subscription.subscription_id) == 120_00
+        assert invoice_total(item.subscription.subscription_id) == 70_00
 
 
 class TestCancellingOnStripe:
@@ -408,17 +413,7 @@ class TestCancellingOnStripe:
         item = start(organization, paid_plan(plan_factory, sandbox), sandbox)
         item.subscription.cancel()
 
-        free_name = f"Sandbox Free {uuid4().hex[:8]}"
-        start(
-            organization,
-            plan_factory(
-                name=free_name,
-                slug=slugify(free_name),
-                base_price=0,
-                price_per_user=0,
-            ),
-            sandbox,
-        )
+        start(organization, free_plan(plan_factory), sandbox)
 
         live = stripe.Subscription.retrieve(item.subscription.subscription_id)
         assert live["cancel_at_period_end"] is True
@@ -456,29 +451,79 @@ class TestCancellingOnStripe:
         organization = organization_factory()
         with_card(organization, sandbox)
         paid = start(organization, paid_plan(plan_factory, sandbox), sandbox)
-        free_name = f"Sandbox Free {uuid4().hex[:8]}"
-        start(
-            organization,
-            plan_factory(
-                name=free_name,
-                slug=slugify(free_name),
-                base_price=0,
-                price_per_user=0,
-            ),
-            sandbox,
-        )
+        start(organization, free_plan(plan_factory), sandbox)
 
-        assert stripe_prices(paid.subscription.subscription_id) == {paid.plan.stripe_id}
+        assert stripe_prices(paid.subscription.subscription_id) == {
+            paid.stripe_price_id
+        }
+
+
+class TestAFixedTermBilledMonthly:
+    """A term set on Stripe to end months after the current billing period."""
+
+    def test_a_change_keeps_its_end_date(
+        self, organization_factory, plan_factory, sandbox
+    ):
+        """Either `cancel_at_period_end` value wipes Stripe's own `cancel_at`.
+
+        True moves the end to this month's period end; False removes it, so
+        the term would renew forever.
+        """
+        organization = organization_factory()
+        with_card(organization, sandbox)
+        item = start(organization, paid_plan(plan_factory, sandbox), sandbox)
+        term_end = int(time.time()) + 300 * 86400
+        stripe.Subscription.modify(
+            item.subscription.subscription_id, cancel_at=term_end
+        )
+        subscription = Subscription.objects.get(pk=item.subscription.pk)
+        subscription.cancelled = True
+        subscription.save()
+
+        subscription.stripe_modify(proration_behavior="none")
+
+        live = stripe.Subscription.retrieve(subscription.subscription_id)
+        assert live["cancel_at"] == term_end
+        subscription.refresh_from_db()
+        assert subscription.end_date > subscription.next_date
+
+
+class TestExtendingAOneTimePurchase:
+    """A one-time purchase run for one more term, charged when it renews."""
+
+    def test_stripe_renews_once_at_the_full_price(
+        self, organization_factory, plan_factory, sandbox
+    ):
+        """The term ends on a period boundary, so nothing is prorated."""
+        organization = organization_factory()
+        with_card(organization, sandbox)
+        plan = paid_plan(plan_factory, sandbox)
+        plan.auto_renew = False
+        plan.save()
+        subscription = start(organization, plan, sandbox).subscription
+
+        ends = subscription.extend()
+
+        live = stripe.Subscription.retrieve(subscription.subscription_id)
+        period_end = live["items"]["data"][0]["current_period_end"]
+        assert live["cancel_at"] > period_end
+        assert not live["cancel_at_period_end"]
+        upcoming = stripe.Invoice.create_preview(
+            subscription=subscription.subscription_id
+        )
+        assert upcoming["amount_due"] == 2500
+        subscription.refresh_from_db()
+        assert subscription.end_date == ends
+        assert subscription.extended
 
 
 class TestProratedInvoicing:
     """When the customer is billed for a plan added mid-period.
 
     Stripe's default writes the proration onto the *upcoming* invoice and
-    raises nothing now, so a card payer who added a plan saw no charge and
-    no invoice until the next cycle.  `Subscription.proration_behavior`
-    splits the two audiences; both halves are worth pinning, because each
-    is only visible against real Stripe.
+    raises nothing now, so a customer who added a plan saw no charge and no
+    invoice until the next cycle.  Each kind of payer is worth pinning,
+    because each is only visible against real Stripe.
     """
 
     def test_a_card_payer_is_invoiced_for_the_added_plan_now(
@@ -501,43 +546,70 @@ class TestProratedInvoicing:
         # it down, or the charge happens with nothing here to show it.
         assert organization.invoices.filter(invoice_id=invoice_id).exists()
 
-    def test_an_invoiced_organization_gets_no_second_invoice(
+    def test_an_annual_invoiced_organization_is_invoiced_for_the_added_plan_now(
         self, organization_factory, plan_factory, sandbox
     ):
-        """Their change rides on the next scheduled invoice.
+        """Its next scheduled invoice could be a year away.
 
-        `always_invoice` would email them a separate one, with its own due
-        date, part-way through a term they have already been billed for.
+        Sent for payment by invoice like the rest of its bills, not charged to
+        the card on file.
         """
         organization = organization_factory()
         with_card(organization, sandbox)
-        name = f"Sandbox Annual {uuid4().hex[:8]}"
-        plan = plan_factory(
-            name=name,
-            slug=slugify(name),
-            annual=True,
-            base_price=300,
-            price_per_user=0,
-        )
-        plan.make_stripe_plan()
-        sandbox["plans"].append(plan)
+        plan = paid_plan(plan_factory, sandbox, price=300, annual=True)
         item = start(organization, plan, sandbox, payment_method="invoice")
         subscription_id = item.subscription.subscription_id
         before = stripe_invoice_ids(subscription_id)
 
-        second_name = f"Sandbox Annual {uuid4().hex[:8]}"
-        second = plan_factory(
-            name=second_name,
-            slug=slugify(second_name),
-            annual=True,
-            base_price=120,
-            price_per_user=0,
-        )
-        second.make_stripe_plan()
-        sandbox["plans"].append(second)
+        second = paid_plan(plan_factory, sandbox, price=120, annual=True)
         start(organization, second, sandbox, payment_method="invoice")
 
-        assert stripe_invoice_ids(subscription_id) == before
+        added = stripe_invoice_ids(subscription_id) - before
+        assert len(added) == 1
+        invoice = stripe.Invoice.retrieve(added.pop())
+        assert invoice["total"] > 0
+        assert invoice["collection_method"] == "send_invoice"
+        # Stripe finalizes and emails it about an hour later, as it does every
+        # invoice sent for payment.
+        assert invoice["status"] == "draft"
+        assert invoice["auto_advance"]
+
+
+class TestWhatIsDueToday:
+    """The amount the checkout page quotes is the amount the card is charged.
+
+    Within a cent: the preview and the purchase are seconds apart.
+    """
+
+    def test_joining_a_live_subscription_charges_the_quoted_proration(
+        self, organization_factory, plan_factory, plan_price_factory, sandbox
+    ):
+        organization = organization_factory()
+        with_card(organization, sandbox)
+        item = start(organization, paid_plan(plan_factory, sandbox), sandbox)
+        subscription_id = item.subscription.subscription_id
+        before = stripe_invoice_ids(subscription_id)
+        price = priced_plan(plan_price_factory)
+
+        quoted = SubscriptionItem.objects.due_on_start(organization, price)
+        start(organization, price.plan, sandbox)
+
+        (invoice_id,) = stripe_invoice_ids(subscription_id) - before
+        assert abs(stripe.Invoice.retrieve(invoice_id)["total"] - quoted) <= 1
+
+    def test_a_subscription_anchored_to_the_billing_day_charges_the_quoted_stub(
+        self, organization_factory, plan_price_factory, sandbox
+    ):
+        anchor = date.today() + timedelta(days=10)
+        organization = organization_factory(billing_anchor=anchor)
+        with_card(organization, sandbox)
+        price = priced_plan(plan_price_factory)
+
+        quoted = SubscriptionItem.objects.due_on_start(organization, price)
+        item = start(organization, price.plan, sandbox)
+
+        assert quoted < price.amount
+        assert abs(invoice_total(item.subscription.subscription_id) - quoted) <= 1
 
 
 class TestAnnualInvoicing:
@@ -551,16 +623,7 @@ class TestAnnualInvoicing:
         """
         organization = organization_factory()
         with_card(organization, sandbox)
-        name = f"Sandbox Annual {uuid4().hex[:8]}"
-        plan = plan_factory(
-            name=name,
-            slug=slugify(name),
-            annual=True,
-            base_price=300,
-            price_per_user=0,
-        )
-        plan.make_stripe_plan()
-        sandbox["plans"].append(plan)
+        plan = paid_plan(plan_factory, sandbox, price=300, annual=True)
 
         item = start(organization, plan, sandbox, payment_method="invoice")
 
@@ -583,16 +646,7 @@ class TestAddingToAnAnnualSubscription:
         """
         organization = organization_factory()
         with_card(organization, sandbox)
-        name = f"Sandbox Annual Card {uuid4().hex[:8]}"
-        annual = plan_factory(
-            name=name,
-            slug=slugify(name),
-            annual=True,
-            base_price=300,
-            price_per_user=0,
-        )
-        annual.make_stripe_plan()
-        sandbox["plans"].append(annual)
+        annual = paid_plan(plan_factory, sandbox, price=300, annual=True)
         item = start(organization, annual, sandbox)
         subscription_id = item.subscription.subscription_id
         assert (
@@ -600,21 +654,17 @@ class TestAddingToAnAnnualSubscription:
             == "charge_automatically"
         )
 
-        second = f"Sandbox Annual Card 2 {uuid4().hex[:8]}"
-        other = plan_factory(
-            name=second,
-            slug=slugify(second),
-            annual=True,
-            base_price=400,
-            price_per_user=0,
-        )
-        other.make_stripe_plan()
-        sandbox["plans"].append(other)
+        other = paid_plan(plan_factory, sandbox, price=400, annual=True)
         start(organization, other, sandbox)
 
         live = stripe.Subscription.retrieve(subscription_id)
         assert live["collection_method"] == "charge_automatically"
-        assert stripe_prices(subscription_id) == {annual.stripe_id, other.stripe_id}
+        annual_item = SubscriptionItem.objects.get(plan=annual)
+        other_item = SubscriptionItem.objects.get(plan=other)
+        assert stripe_prices(subscription_id) == {
+            annual_item.stripe_price_id,
+            other_item.stripe_price_id,
+        }
 
 
 class TestCollectionMethodComesFromStripe:

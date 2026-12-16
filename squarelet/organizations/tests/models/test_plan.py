@@ -1,16 +1,23 @@
 # Django
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import override_settings
 
 # Third Party
 import pytest
+import stripe
 
 # Squarelet
 from squarelet.organizations.models.payment import (
+    Plan,
+    PlanPrice,
     consolidate_plan_benefits,
     format_benefits,
     sum_resources,
 )
+from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG
 from squarelet.organizations.tests.factories import EntitlementFactory
+from squarelet.services.tests.factories import ServiceFactory
 
 # pylint: disable=too-many-public-methods
 
@@ -30,6 +37,21 @@ class TestPlan:
         plan = professional_plan_factory.build()
         assert not plan.free
 
+    @pytest.mark.django_db()
+    def test_requires_payment_reads_the_list_price(
+        self, plan_factory, plan_price_factory
+    ):
+        """Monthly and paid, yes; annual is invoiced, free is free, and a
+        plan with nothing to sell needs no payment either."""
+        monthly = plan_price_factory(interval="monthly", amount=4_000).plan
+        annual = plan_price_factory(interval="annual", amount=48_000).plan
+        free = plan_price_factory(interval="monthly", amount=0).plan
+
+        assert monthly.requires_payment()
+        assert not annual.requires_payment()
+        assert not free.requires_payment()
+        assert not plan_factory(name="No Price").requires_payment()
+
     @pytest.mark.parametrize(
         "users,cost", [(0, 100), (1, 100), (5, 100), (7, 120), (10, 150)]
     )
@@ -41,35 +63,287 @@ class TestPlan:
         plan = plan_factory.build()
         assert plan.stripe_id == f"squarelet_plan_{plan.slug}"
 
-    def test_make_stripe_plan_individual(self, professional_plan_factory, mocker):
-        mocked = mocker.patch("stripe.Plan.create")
-        plan = professional_plan_factory.build()
+    @pytest.mark.django_db
+    def test_make_stripe_plan_creates_a_price_row(
+        self, professional_plan_factory, mocker
+    ):
+        """A new plan gets a PlanPrice, not a legacy Stripe Plan object."""
+        mocker.patch(
+            "squarelet.organizations.models.payment.PlanPrice.ensure_stripe_price"
+        )
+        # PlanFactory mutes the post_save signal, so call the method the
+        # signal calls rather than relying on the wiring.
+        plan = professional_plan_factory()
         plan.make_stripe_plan()
-        mocked.assert_called_with(
-            id=plan.stripe_id,
-            currency="usd",
-            interval="month",
-            product={"name": plan.name, "unit_label": "Seats"},
-            billing_scheme="per_unit",
-            amount=100 * plan.base_price,
+
+        price = plan.prices.get()
+
+        assert price.amount == 100 * plan.base_price
+        assert (price.label, price.code, price.interval) == (
+            "standard",
+            "",
+            "monthly",
         )
 
-    def test_make_stripe_plan_group(self, organization_plan_factory, mocker):
-        mocked = mocker.patch("stripe.Plan.create")
-        plan = organization_plan_factory.build()
-        plan.make_stripe_plan()
-        mocked.assert_called_with(
-            id=plan.stripe_id,
-            currency="usd",
-            interval="month",
-            product={"name": plan.name, "unit_label": "Seats"},
-            billing_scheme="tiered",
-            tiers=[
-                {"flat_amount": 100 * plan.base_price, "up_to": plan.minimum_users},
-                {"unit_amount": 100 * plan.price_per_user, "up_to": "inf"},
-            ],
-            tiers_mode="graduated",
+    @pytest.mark.django_db
+    def test_an_annual_plan_gets_an_annual_price(self, plan_factory, mocker):
+        mocker.patch(
+            "squarelet.organizations.models.payment.PlanPrice.ensure_stripe_price"
         )
+        plan = plan_factory(name="Yearly", base_price=120, annual=True)
+        plan.make_stripe_plan()
+
+        assert plan.prices.get().interval == "annual"
+
+    @pytest.mark.django_db
+    def test_a_free_plan_still_gets_a_price(self, plan_factory, mocker):
+        """Zero, and no Stripe Price behind it."""
+        ensure = mocker.patch(
+            "squarelet.organizations.models.payment.PlanPrice.ensure_stripe_price"
+        )
+        plan = plan_factory(name="Free Tier", base_price=0, price_per_user=0)
+        plan.make_stripe_plan()
+
+        assert plan.prices.get().amount == 0
+        ensure.assert_called_once()
+
+    @pytest.mark.django_db
+    def test_a_per_user_rate_is_reported(self, organization_plan_factory, mocker):
+        """A flat Price has no per-user tier, so dropping it must be said."""
+        mocker.patch(
+            "squarelet.organizations.models.payment.PlanPrice.ensure_stripe_price"
+        )
+        warning = mocker.patch("squarelet.organizations.models.payment.logger.warning")
+
+        organization_plan_factory().make_stripe_plan()
+
+        assert warning.called
+
+
+class TestArchivingAPlan:
+    """Stripe has no delete for a Price - only `active: false`."""
+
+    @pytest.mark.django_db
+    def test_archive_stripe_plan_deactivates_the_prices(
+        self, plan_factory, plan_price_factory, mocker
+    ):
+        """Stripe has no delete for a Price - only `active: false`."""
+        service = mocker.patch(
+            "squarelet.organizations.models.payment.get_payment_provider"
+        ).return_value.get_plan_service.return_value
+        plan = plan_factory(name="Retiring", base_price=0)
+        plan.prices.all().delete()
+        price = plan_price_factory(plan=plan, stripe_price_id="price_1")
+
+        plan.archive_stripe_plan()
+
+        service.archive_price.assert_called_once_with("price_1")
+        price.refresh_from_db()
+        assert not price.active
+
+    @pytest.mark.django_db
+    def test_the_product_goes_once_its_prices_have(
+        self, plan_factory, plan_price_factory, mocker
+    ):
+        """A retired plan keeps nothing sellable, Product included."""
+        service = mocker.patch(
+            "squarelet.organizations.models.payment.get_payment_provider"
+        ).return_value.get_plan_service.return_value
+        plan = plan_factory(name="Still Priced", base_price=0)
+        plan.prices.all().delete()
+        plan.stripe_product_id = "prod_1"
+        plan.save()
+        plan_price_factory(plan=plan, stripe_price_id="price_1")
+
+        plan.archive_stripe_plan()
+
+        service.archive_price.assert_called_once_with("price_1")
+        service.archive_product.assert_called_once_with("prod_1")
+
+    @pytest.mark.django_db
+    def test_a_comped_price_is_deactivated_too(
+        self, plan_factory, plan_price_factory, mocker
+    ):
+        """It has no Stripe object, but it still makes the plan resolve."""
+        mocker.patch("squarelet.organizations.models.payment.get_payment_provider")
+        plan = plan_factory(name="Comped Tier", base_price=0)
+        plan.prices.all().delete()
+        comped = plan_price_factory(
+            plan=plan, label="comped", amount=0, stripe_price_id=""
+        )
+
+        plan.archive_stripe_plan()
+
+        comped.refresh_from_db()
+        assert not comped.active
+
+    @pytest.mark.django_db
+    def test_running_it_twice_is_quiet(self, plan_factory, plan_price_factory, mocker):
+        service = mocker.patch(
+            "squarelet.organizations.models.payment.get_payment_provider"
+        ).return_value.get_plan_service.return_value
+        plan = plan_factory(name="Twice Retired", base_price=0)
+        plan.prices.all().delete()
+        plan_price_factory(plan=plan, stripe_price_id="price_1")
+
+        plan.archive_stripe_plan()
+        service.archive_price.reset_mock()
+        plan.archive_stripe_plan()
+
+        service.archive_price.assert_not_called()
+
+
+@pytest.mark.django_db
+class TestANewPlanHasNoPerUserRate:
+    """A flat Price can't bill one; it would be dropped, or make the plan free."""
+
+    def test_the_admin_refuses_one(self):
+        plan = Plan(name="Per Seat", slug="per-seat", base_price=0, price_per_user=10)
+
+        with pytest.raises(ValidationError, match="usage pack"):
+            plan.full_clean()
+
+    def test_an_existing_plan_keeps_its_own(self, plan_factory):
+        """Legacy plans still bill a per-user tier until the migration."""
+        plan = plan_factory(name="Legacy Seats", price_per_user=10)
+
+        plan.full_clean()
+
+
+@pytest.mark.django_db
+class TestANewPlansListPrice:
+    """The admin saves a new plan, then the prices typed in beside it."""
+
+    def test_a_price_added_with_the_plan_is_the_list_price(
+        self, mocker, django_capture_on_commit_callbacks
+    ):
+        service = mocker.patch(
+            "squarelet.organizations.models.payment.get_payment_provider"
+        ).return_value.get_plan_service.return_value
+        for call in ("find_product", "create_product", "find_price", "create_price"):
+            getattr(service, call).return_value = mocker.Mock(id=f"stripe_{call}")
+        with django_capture_on_commit_callbacks(execute=True):
+            plan = Plan.objects.create(
+                name="Admin Made", slug="admin-made", base_price=10
+            )
+            PlanPrice.objects.create(
+                plan=plan,
+                interval="monthly",
+                label="standard",
+                amount=5_000,
+                stripe_price_id="price_typed",
+            )
+
+        assert list(plan.prices.values_list("amount", flat=True)) == [5_000]
+
+
+@pytest.mark.django_db
+class TestArchivingRetiresTheStripeObjects:
+    """Archiving the plan is what retires it; a plan with prices can't be deleted."""
+
+    @pytest.fixture(name="service")
+    def service_fixture(self, mocker):
+        return mocker.patch(
+            "squarelet.organizations.models.payment.get_payment_provider"
+        ).return_value.get_plan_service.return_value
+
+    def _priced_plan(self, plan_factory, plan_price_factory, name):
+        plan = plan_factory(name=name, base_price=0)
+        plan.prices.all().delete()
+        plan.stripe_product_id = "prod_1"
+        plan.save()
+        plan_price_factory(plan=plan, stripe_price_id="price_1")
+        return plan
+
+    def test_a_stripe_outage_does_not_stop_the_rest(
+        self,
+        plan_factory,
+        plan_price_factory,
+        service,
+        django_capture_on_commit_callbacks,
+    ):
+        """`archive_legacy_plans` archives many plans in one commit."""
+        service.archive_price.side_effect = stripe.APIConnectionError("down")
+        plans = [plan_factory(name=f"Retire {n}", base_price=0) for n in range(2)]
+        for n, plan in enumerate(plans):
+            plan.prices.all().delete()
+            plan.stripe_product_id = f"prod_{n}"
+            plan.save()
+            plan_price_factory(plan=plan, stripe_price_id=f"price_{n}")
+
+        with django_capture_on_commit_callbacks(execute=True):
+            for plan in plans:
+                plan.archived = True
+                plan.save(update_fields=["archived"])
+
+        assert service.archive_product.call_count == 2
+        assert not PlanPrice.objects.filter(plan__in=plans, active=True).exists()
+
+    def test_flipping_the_flag_retires_stripe(
+        self,
+        plan_factory,
+        plan_price_factory,
+        service,
+        django_capture_on_commit_callbacks,
+    ):
+        plan = self._priced_plan(plan_factory, plan_price_factory, "Retire Me")
+
+        with django_capture_on_commit_callbacks(execute=True):
+            plan.archived = True
+            plan.save(update_fields=["archived"])
+
+        service.archive_price.assert_called_once_with("price_1")
+        service.archive_product.assert_called_once_with("prod_1")
+
+    def test_saving_an_already_archived_plan_does_nothing(
+        self,
+        plan_factory,
+        plan_price_factory,
+        service,
+        django_capture_on_commit_callbacks,
+    ):
+        """Only the transition retires; an edit afterwards must not."""
+        plan = self._priced_plan(plan_factory, plan_price_factory, "Already Gone")
+        with django_capture_on_commit_callbacks(execute=True):
+            plan.archived = True
+            plan.save(update_fields=["archived"])
+        service.archive_price.reset_mock()
+        service.archive_product.reset_mock()
+
+        with django_capture_on_commit_callbacks(execute=True):
+            plan.name = "Already Gone, renamed"
+            plan.save()
+
+        service.archive_price.assert_not_called()
+        service.archive_product.assert_not_called()
+
+    def test_creating_a_plan_retires_nothing(
+        self, plan_factory, service, django_capture_on_commit_callbacks
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            plan_factory(name="Brand New", base_price=0)
+
+        service.archive_price.assert_not_called()
+        service.archive_product.assert_not_called()
+
+    def test_a_rollback_leaves_stripe_alone(
+        self, plan_factory, plan_price_factory, service
+    ):
+        """Stripe is told only once the archive is durable - otherwise a
+        rolled-back request leaves a live row on a dead Stripe Price."""
+        plan = self._priced_plan(plan_factory, plan_price_factory, "Rolled Back")
+
+        try:
+            with transaction.atomic():
+                plan.archived = True
+                plan.save(update_fields=["archived"])
+                raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+
+        service.archive_price.assert_not_called()
+        plan.refresh_from_db()
+        assert not plan.archived
 
     @pytest.mark.django_db
     def test_has_available_slots_non_sunlight_plan(self, plan_factory):
@@ -89,7 +363,11 @@ class TestPlan:
         self, plan_factory, subscription_item_factory
     ):
         """Sunlight wix plan under limit has available slots"""
-        sunlight_plan = plan_factory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = plan_factory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create 10 active subscriptions (under limit of 15)
         subscription_item_factory.create_batch(
@@ -104,7 +382,11 @@ class TestPlan:
         self, plan_factory, subscription_item_factory
     ):
         """Sunlight wix plan at limit has no available slots"""
-        sunlight_plan = plan_factory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = plan_factory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create 15 active subscriptions (at limit)
         subscription_item_factory.create_batch(
@@ -119,7 +401,11 @@ class TestPlan:
         self, plan_factory, subscription_item_factory
     ):
         """Sunlight wix plan over limit has no available slots"""
-        sunlight_plan = plan_factory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = plan_factory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create 20 active subscriptions (over limit)
         subscription_item_factory.create_batch(
@@ -134,8 +420,16 @@ class TestPlan:
         self, plan_factory, subscription_item_factory
     ):
         """Limit is shared across all Sunlight plan variants"""
-        sunlight_basic = plan_factory(slug="sunlight-essential-monthly", wix=True)
-        sunlight_premium = plan_factory(slug="sunlight-enhanced-annual", wix=True)
+        sunlight_basic = plan_factory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
+        sunlight_premium = plan_factory(
+            slug="sunlight-enhanced-annual",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create 10 subscriptions for basic, 5 for premium (total 15)
         for _ in range(10):
@@ -157,7 +451,11 @@ class TestPlan:
         self, plan_factory, subscription_item_factory
     ):
         """cancelled=True means pending cancellation — counts toward limit."""
-        sunlight_plan = plan_factory(slug="sunlight-essential-monthly", wix=True)
+        sunlight_plan = plan_factory(
+            slug="sunlight-essential-monthly",
+            service=ServiceFactory(slug=SUNLIGHT_SERVICE_SLUG),
+            wix=True,
+        )
 
         # Create 10 active and 5 pending-cancellation subscriptions (total 15 = limit)
         for _ in range(10):
@@ -168,35 +466,21 @@ class TestPlan:
         # 15 total subscriptions = at the limit, no slots available
         assert sunlight_plan.has_available_slots() is False
 
-    def test_is_sunlight_plan_for_regular_sunlight(self, plan_factory):
-        """Regular Sunlight plans should be identified as Sunlight plans"""
-        plan = plan_factory.build(slug="sunlight-essential")
-        assert plan.is_sunlight_plan is True
-
-        plan = plan_factory.build(slug="sunlight-enhanced-annual")
-        assert plan.is_sunlight_plan is True
-
-        plan = plan_factory.build(slug="sunlight-enterprise")
-        assert plan.is_sunlight_plan is True
-
-    def test_is_sunlight_plan_for_nonprofit_sunlight(self, plan_factory):
-        """Nonprofit Sunlight plans should be identified as Sunlight plans"""
-        plan = plan_factory.build(slug="sunlight-nonprofit-essential")
-        assert plan.is_sunlight_plan is True
-
-        plan = plan_factory.build(slug="sunlight-nonprofit-enhanced-annual")
-        assert plan.is_sunlight_plan is True
-
-    def test_is_sunlight_plan_for_non_sunlight(self, plan_factory):
-        """Non-Sunlight plans should not be identified as Sunlight plans"""
-        plan = plan_factory.build(slug="professional")
-        assert plan.is_sunlight_plan is False
-
-        plan = plan_factory.build(slug="organization")
-        assert plan.is_sunlight_plan is False
-
-        plan = plan_factory.build(slug="free")
-        assert plan.is_sunlight_plan is False
+    def test_is_sunlight_plan_is_the_service(self, plan_factory):
+        """`service` says what a plan is marketed as, not its slug prefix."""
+        assert (
+            plan_factory.build(
+                service=ServiceFactory.build(slug=SUNLIGHT_SERVICE_SLUG)
+            ).is_sunlight_plan
+            is True
+        )
+        assert (
+            plan_factory.build(
+                service=ServiceFactory.build(slug="muckrock")
+            ).is_sunlight_plan
+            is False
+        )
+        assert plan_factory.build(slug="sunlight-legacy").is_sunlight_plan is False
 
     def test_nonprofit_variant_slug_for_regular_sunlight(self, plan_factory):
         """Regular Sunlight plans should return nonprofit variant slug"""
@@ -314,6 +598,34 @@ class TestPlan:
         assert plan.get_benefit_templates() == [
             "{base_requests} free requests each month"
         ]
+
+
+@pytest.mark.django_db()
+class TestCheckoutUrl:
+    """Where a plan's buy button sends an organization."""
+
+    def test_an_unpriced_plan_has_no_checkout(self, organization_factory, plan_factory):
+        organization = organization_factory()
+        plan = plan_factory(name="Unpriced", for_individuals=False)
+
+        assert plan.get_checkout_url(organization) is None
+
+    def test_an_unpriced_enterprise_plan_still_has_a_page(self, organization_factory):
+        organization = organization_factory()
+        # Keyed on slug: the migrations seed this row on a fresh database.
+        plan, _ = Plan.objects.update_or_create(
+            slug="sunlight-enterprise",
+            defaults={
+                "name": "Sunlight Enterprise",
+                "public": True,
+                "for_individuals": False,
+                "for_groups": True,
+            },
+        )
+
+        assert plan.get_checkout_url(organization) == (
+            f"/organizations/{organization.slug}/plans/sunlight-enterprise/"
+        )
 
 
 class TestConsolidatePlanBenefits:

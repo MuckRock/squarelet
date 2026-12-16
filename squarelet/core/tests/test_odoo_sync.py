@@ -87,9 +87,9 @@ def _odoo_member(**overrides):
     return member
 
 
-def _mock_plan(slug, free=False, annual=False, wix=False, name=None):
+def _mock_plan(slug, wix=False, name=None):
     """A Mock Plan; name is set after init since Mock(name=...) names the mock."""
-    plan = Mock(slug=slug, free=free, annual=annual, wix=wix)
+    plan = Mock(slug=slug, wix=wix)
     plan.name = name or slug
     return plan
 
@@ -354,64 +354,22 @@ class TestResolveTierId:
         assert create.call_args.args[1]["x_name"] == "Fallback Name"
 
 
-class TestTierFor:
-    """_tier_for maps legacy plans to (tier, interval, rate)."""
-
-    def test_mapped_slug_uses_legacy_map(self):
-        """A slug in LEGACY_PLAN_MAP takes its mapped tier, interval and rate."""
-        plan = _mock_plan("sunlight-essential-annual", annual=True)
-        assert sync_odoo._tier_for(plan, True) == (
-            "sunlight-essential",
-            "annual",
-            "standard",
-        )
-
-    def test_unmapped_annual_slug_is_stripped(self):
-        """An unmapped -annual slug lands on its base tier, annual interval."""
-        plan = _mock_plan("sunlight-widget-annual", annual=True)
-        assert sync_odoo._tier_for(plan, True) == (
-            "sunlight-widget",
-            "annual",
-            "standard",
-        )
-
-    def test_unmapped_nonprofit_slug(self):
-        """An unmapped nonprofit slug drops 'nonprofit-' and rates nonprofit."""
-        plan = _mock_plan("sunlight-nonprofit-widget")
-        assert sync_odoo._tier_for(plan, True) == (
-            "sunlight-widget",
-            "monthly",
-            "nonprofit",
-        )
-
-    def test_unmapped_free_plan_is_comped(self):
-        """An unmapped free plan rates comped."""
-        plan = _mock_plan("premium-org-comp-election-hub", free=True)
-        assert sync_odoo._tier_for(plan, False) == (
-            "premium-org-comp-election-hub",
-            "monthly",
-            "comped",
-        )
-
-
 class TestItemSpec:
     """_item_spec builds a plan-line spec from a SubscriptionItem."""
 
     def _item(self, plan_price=None, **sub):
         subscription = Mock(
-            subscription_id=sub.get("subscription_id", "sub_1"),
             next_date=sub.get("next_date", date(2026, 12, 1)),
             cancelled=sub.get("cancelled", False),
             kind=sub.get("kind", "renewing"),
         )
         item = Mock(subscription=subscription, ends_on=sub.get("ends_on"))
-        item.plan = _mock_plan(
-            "sunlight-nonprofit-essential-annual",
-            annual=True,
-            wix=True,
-            name="Sunlight Research Center - Essential (Annual, Non-Profit)",
-        )
-        item.plan_price_id = 3 if plan_price else None
+        item.plan = _mock_plan("sunlight-essential", wix=True)
+        if plan_price is None:
+            plan_price = Mock(interval="annual", label="standard", code="")
+            plan_price.plan = _mock_plan(
+                "sunlight-essential", name="Sunlight Research Center - Essential"
+            )
         item.plan_price = plan_price
         return item
 
@@ -429,15 +387,9 @@ class TestItemSpec:
         assert spec["x_code"] == "legacy-basic"
         assert spec["x_source_id"] is False
 
-    def test_falls_back_to_legacy_map(self):
-        """Without a PlanPrice, the legacy slug is mapped and the name trimmed."""
-        spec = sync_odoo._item_spec(self._item())
-        assert spec["tier_slug"] == "sunlight-essential"
-        assert spec["tier_name"] == "Sunlight Research Center - Essential"
-        assert spec["x_interval"] == "annual"
-        assert spec["x_rate"] == "nonprofit"
-        assert spec["x_code"] == ""
-        assert spec["wix"] is True
+    def test_wix_comes_from_the_item_plan(self):
+        """The Sunlight flag is read from the item's plan."""
+        assert sync_odoo._item_spec(self._item())["wix"] is True
 
     def test_renews_on_from_subscription(self):
         """Renews On is the subscription's next date as an ISO string."""
@@ -1429,3 +1381,4 @@ class TestHandle:
             call_command("sync_odoo")
         assert len(mail.outbox) == 1
         assert "OK" in mail.outbox[0].subject
+ 

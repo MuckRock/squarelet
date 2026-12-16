@@ -7,13 +7,12 @@ from django.shortcuts import render
 from oidc_provider.models import Client
 from oidc_provider.views import AuthorizeView as BaseAuthorizeView
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 # Squarelet
 from squarelet.oidc.models import ClientProfile
-from squarelet.oidc.permissions import ScopePermission
+from squarelet.oidc.permissions import ScopePermission, ServiceAccountPermission
 
 
 class AuthorizeView(BaseAuthorizeView):
@@ -121,7 +120,7 @@ class OIDCRedirectURIUpdater(APIView):
     ```
     """
 
-    permission_classes = [ScopePermission | IsAdminUser]
+    permission_classes = [ServiceAccountPermission & ScopePermission]
 
     write_scopes = ("write_client_redirect_uris",)
 

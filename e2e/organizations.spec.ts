@@ -212,7 +212,9 @@ test.describe("Organization Viewing", () => {
     test("sees button to upgrade plan", async ({ page }) => {
       await page.goto("/organizations/e2e-public-org/");
       await expect(
-        page.locator('a.btn.premium[href*="/plans/"][href$="-organization/"]'),
+        page.locator(
+          'a.btn.premium[href$="/organizations/e2e-public-org/plans/organization/"]',
+        ),
       ).toBeVisible();
     });
   });
@@ -261,7 +263,9 @@ test.describe("Organization Viewing", () => {
     test("sees button to upgrade plan", async ({ page }) => {
       await page.goto("/organizations/e2e-public-org/");
       await expect(
-        page.locator('a.btn.premium[href*="/plans/"][href$="-organization/"]'),
+        page.locator(
+          'a.btn.premium[href$="/organizations/e2e-public-org/plans/organization/"]',
+        ),
       ).toBeVisible();
     });
 
@@ -489,21 +493,6 @@ test.describe("Member Management", () => {
       .locator('section#pending button[value="revokeinvite"]')
       .first()
       .click();
-  });
-
-  test("inviting an existing member shows info, not success", async ({
-    page,
-  }) => {
-    await login(page, "e2e-admin");
-    await page.goto("/organizations/e2e-public-org/manage-members/");
-
-    // e2e-member is already a member per the seed data
-    await inviteByEmail(page, "e2e-member@example.com");
-
-    // Should see an info message, not a success message
-    await expectFlashMessage(page, "info");
-    const successAlerts = page.locator("._cls-alerts .alert-success");
-    await expect(successAlerts).toHaveCount(0);
   });
 
   test("user can request to join and admin can accept", async ({ page }) => {

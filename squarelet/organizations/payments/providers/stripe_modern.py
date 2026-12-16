@@ -173,6 +173,9 @@ class StripeModernSubscriptionService(SubscriptionService):
         except stripe.InvalidRequestError:  # pragma: no cover
             return None
 
+    def list(self, **params):
+        return stripe.Subscription.list(**params).auto_paging_iter()
+
     def modify(self, subscription_id, **kwargs):
         # `billing` -> `collection_method` may appear in kwargs from direct
         # modify() calls; translate if present
@@ -206,6 +209,25 @@ class StripeModernSubscriptionService(SubscriptionService):
             },
         )
 
+    def preview_addition(
+        self, customer_id, price_id, subscription_id=None, anchor=None
+    ):
+        details = {"items": [{"price": price_id, "quantity": 1}]}
+        if subscription_id:
+            # Matches what `Subscription.proration_behavior` bills a card payer.
+            details["proration_behavior"] = "always_invoice"
+            return stripe.Invoice.create_preview(
+                customer=customer_id,
+                subscription=subscription_id,
+                subscription_details=details,
+            )
+        if anchor is not None:
+            details["billing_cycle_anchor"] = anchor
+            details["proration_behavior"] = "create_prorations"
+        return stripe.Invoice.create_preview(
+            customer=customer_id, subscription_details=details
+        )
+
     def get_current_period_end(self, stripe_subscription):
         # current_period_end moved from subscription root to subscription items
         # in API version 2025-03-31.basil. Webhook payloads may omit items
@@ -225,7 +247,7 @@ class StripeModernSubscriptionService(SubscriptionService):
 class StripeModernChargeService(ChargeService):
     """Charge operations using PaymentIntents."""
 
-    def create(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def create(  # pylint: disable=too-many-positional-arguments
         self,
         amount,
         currency,
@@ -385,6 +407,12 @@ class StripeModernPlanService(PlanService):
             if self._metadata(price).get("squarelet_variant") == variant_key:
                 return price
         return None
+
+    def archive_price(self, price_id):
+        return stripe.Price.modify(price_id, active=False)
+
+    def archive_product(self, product_id):
+        return stripe.Product.modify(product_id, active=False)
 
     def create_price(self, product_id, unit_amount, currency, interval, **kwargs):
         try:

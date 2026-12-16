@@ -100,6 +100,10 @@ class SubscriptionService(ABC):
         """Modify an existing subscription."""
 
     @abstractmethod
+    def list(self, **params):
+        """Iterate every subscription matching `params`, paging as needed."""
+
+    @abstractmethod
     def cancel_at_period_end(self, stripe_subscription):
         """Mark a subscription to cancel at the end of the current period.
 
@@ -125,6 +129,16 @@ class SubscriptionService(ABC):
         """Preview the next invoice as if `item_id` were removed at `proration_date`."""
 
     @abstractmethod
+    def preview_addition(
+        self, customer_id, price_id, subscription_id=None, anchor=None
+    ):
+        """Preview the invoice adding one of `price_id` raises now.
+
+        Added to `subscription_id` when given, else to a new subscription whose
+        first period ends at the `anchor` timestamp, or runs a full period.
+        """
+
+    @abstractmethod
     def get_current_period_end(self, stripe_subscription):
         """Return the current period end timestamp for a subscription.
 
@@ -138,7 +152,7 @@ class ChargeService(ABC):
     """Manages Stripe Charge objects."""
 
     @abstractmethod
-    def create(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def create(  # pylint: disable=too-many-positional-arguments
         self,
         amount,
         currency,
@@ -261,6 +275,14 @@ class PlanService(ABC):
         the local row's primary key, which a rollback discards - means the
         retry adopts the orphan instead of creating a second one.
         """
+
+    @abstractmethod
+    def archive_price(self, price_id):
+        """Deactivate a Price; Stripe can't delete one."""
+
+    @abstractmethod
+    def archive_product(self, product_id):
+        """Deactivate a Product; Stripe can't delete one that has a Price."""
 
     @abstractmethod
     def create_price(self, product_id, unit_amount, currency, interval, **kwargs):

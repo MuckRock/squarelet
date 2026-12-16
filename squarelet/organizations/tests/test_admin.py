@@ -4,6 +4,7 @@ from django.test import RequestFactory, override_settings
 
 # Standard Library
 import json
+from datetime import date
 
 # Third Party
 import pytest
@@ -210,20 +211,60 @@ class TestWhatALineBillsAgainst:
             self._inline().get_empty_value_display()
         )
 
-    def test_a_line_still_on_the_legacy_plan_says_so(
-        self, subscription_item_factory, plan_factory
+
+@pytest.mark.django_db
+class TestEndingAComp:
+    """Staff set when a comp ends; nothing else on a line is edited here."""
+
+    def _submit(self, user_factory, item, ends_on):
+        inline = SubscriptionItemInline(Subscription, AdminSite())
+        request = RequestFactory().post("/")
+        request.user = user_factory(is_staff=True, is_superuser=True)
+        formset_class = inline.get_formset(request, item.subscription)
+        prefix = formset_class.get_default_prefix()
+        formset = formset_class(
+            {
+                f"{prefix}-TOTAL_FORMS": "1",
+                f"{prefix}-INITIAL_FORMS": "1",
+                f"{prefix}-MIN_NUM_FORMS": "0",
+                f"{prefix}-MAX_NUM_FORMS": "1000",
+                f"{prefix}-0-id": str(item.pk),
+                f"{prefix}-0-subscription": str(item.subscription_id),
+                f"{prefix}-0-ends_on": ends_on,
+            },
+            instance=item.subscription,
+        )
+        if formset.is_valid():
+            formset.save()
+        return formset
+
+    def test_a_comp_takes_an_end_date(
+        self, user_factory, subscription_item_factory, plan_factory
     ):
-        """The legacy id is a Stripe Plan, which has no dashboard page to link."""
         item = subscription_item_factory(
-            plan=plan_factory(name="Legacy Org", slug="organization", base_price=100),
-            plan_price=None,
+            plan=plan_factory(name="Comp", base_price=0, price_per_user=0),
+            subscription__kind="free",
         )
 
-        html = self._inline().bills_against(item)
+        formset = self._submit(user_factory, item, "2027-01-31")
 
-        assert "squarelet_plan_organization" in html
-        assert "legacy" in html
-        assert "href" not in html
+        assert formset.is_valid(), formset.errors
+        item.refresh_from_db()
+        assert item.ends_on == date(2027, 1, 31)
+
+    def test_a_paid_line_refuses_one(
+        self, user_factory, subscription_item_factory, plan_factory
+    ):
+        """It ends with its subscription; Stripe would go on billing it."""
+        item = subscription_item_factory(
+            plan=plan_factory(name="Paid", base_price=100),
+        )
+
+        formset = self._submit(user_factory, item, "2027-01-31")
+
+        assert not formset.is_valid()
+        item.refresh_from_db()
+        assert item.ends_on is None
 
 
 class TestInvoiceAdmin:
@@ -553,6 +594,28 @@ class TestOrganizationAdmin:
         org_admin.save_model(request, org, mock_form, change=True)
 
         subscribe_mock.assert_called_once()
+
+
+class TestTheAdminSeesRetiredPlans:
+    """Archiving hides a plan from customers, not from staff.
+
+    The admin is the only way to unarchive one.
+    """
+
+    @pytest.fixture(name="plan_admin")
+    def plan_admin_fixture(self):
+        return PlanAdmin(Plan, AdminSite())
+
+    @pytest.mark.django_db
+    def test_an_archived_plan_is_listed(self, plan_admin, plan_factory):
+        retired = plan_factory(name="Retired Plan", archived=True)
+
+        assert plan_admin.get_queryset(None).filter(pk=retired.pk).exists()
+
+    def test_the_flag_is_visible_and_filterable(self, plan_admin):
+        """A row staff cannot tell apart from a live one is no better."""
+        assert "archived" in plan_admin.list_display
+        assert "archived" in plan_admin.list_filter
 
 
 class TestPlanFilter:

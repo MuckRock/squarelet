@@ -58,6 +58,17 @@ urlpatterns = [
         view=views.ManageSubscriptions.as_view(),
         name="subscriptions",
     ),
+    path("<str:username>/plans/", view=views.Plans.as_view(), name="plans"),
+    path(
+        "<str:username>/plans/<slug:plan_slug>/",
+        view=views.PlanCheckoutRedirect.as_view(),
+        name="plan",
+    ),
+    path(
+        "<str:username>/plans/<slug:plan_slug>/<str:interval>/",
+        view=views.PlanCheckout.as_view(),
+        name="plan-checkout",
+    ),
     path(
         "<str:username>/cancel/<int:pk>/",
         view=views.CancelSubscription.as_view(),
@@ -67,6 +78,11 @@ urlpatterns = [
         "<str:username>/end/<int:pk>/",
         view=views.EndSubscription.as_view(),
         name="end-subscription",
+    ),
+    path(
+        "<str:username>/extend/<int:pk>/",
+        view=views.ExtendSubscription.as_view(),
+        name="extend-subscription",
     ),
     path(
         "<str:username>/resubscribe/<int:pk>/",

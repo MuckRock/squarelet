@@ -11,7 +11,7 @@ build the rows it will find, and roll forward.
 # pylint: disable=invalid-name
 
 # Django
-from django.db import connection
+from django.db import IntegrityError, connection
 from django.db.migrations.executor import MigrationExecutor
 from django.db.migrations.loader import MigrationLoader
 
@@ -21,25 +21,30 @@ from datetime import date
 # Third Party
 import pytest
 
+# Squarelet
+from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG
+from squarelet.services.tests.factories import ServiceFactory
+
 APP = "organizations"
 # Found by name, not number: branches above add migrations of their own.
 PARENT = "subscription_parent"
 ITEM_CANCELLATION = "subscription_item_cancellation"
 KIND = "subscription_kind"
+UNIQUE_CARD = "payment_method_unique_stripe_id"
+PRICE_REQUIRED = "plan_price_required"
+# By full name: the merge migration above it ends in the same words.
+PLAN_SERVICE = ("0088_organization_nonprofit", "0089_plan_service")
+LEGACY_SUNLIGHT_SERVICE = "legacy_sunlight_plan_service"
 
 
 def _bracket(suffix):
     """Return the named migration and the one immediately before it."""
     loader = MigrationLoader(connection)
     target = next(
-        name
-        for app, name in loader.graph.nodes
-        if app == APP and name.endswith(suffix)
+        name for app, name in loader.graph.nodes if app == APP and name.endswith(suffix)
     )
     before = next(
-        name
-        for app, name in loader.graph.node_map[(APP, target)].parents
-        if app == APP
+        name for app, name in loader.graph.node_map[(APP, target)].parents if app == APP
     )
     return before, target
 
@@ -47,10 +52,10 @@ def _bracket(suffix):
 def migrate_to(target):
     """Run the organizations app to `target` and return its model registry.
 
-    The registry describes what is *applied*, not `target`'s ancestry.  A
-    sibling branch stays applied and its column stays in the table, so a model
-    built from `target` alone would write NULL into a NOT NULL column.  Every
-    merge migration adds such a branch.
+    The registry describes what is *applied* in every app, not `target`'s
+    ancestry.  A sibling branch, or a newer migration in another app, stays
+    applied and its column stays in the table, so a model built from `target`
+    alone would write NULL into a NOT NULL column.
     """
     executor = MigrationExecutor(connection)
     executor.loader.build_graph()
@@ -59,7 +64,7 @@ def migrate_to(target):
     applied = [
         node
         for node in executor.loader.applied_migrations
-        if node[0] == APP and node in executor.loader.graph.nodes
+        if node in executor.loader.graph.nodes
     ]
     return executor.loader.project_state(applied).apps
 
@@ -374,9 +379,7 @@ class TestClassifySubscriptions:
         Subscription = new.get_model(APP, "Subscription")
         row = Subscription.objects.get(pk=trial.pk)
         assert (row.kind, row.cancelled, row.cancel_at) == ("free", False, None)
-        assert list(row.items.values_list("ends_on", flat=True)) == [
-            date(2099, 12, 31)
-        ]
+        assert list(row.items.values_list("ends_on", flat=True)) == [date(2099, 12, 31)]
 
     def test_a_free_row_still_naming_stripe_is_refused(self):
         """Deleting or keeping it would orphan a Stripe subscription."""
@@ -396,3 +399,249 @@ class TestClassifySubscriptions:
 
         with pytest.raises(RuntimeError, match="one-off beside Pack, Paid"):
             migrate_to(_bracket(KIND)[1])
+
+
+@pytest.mark.django_db(transaction=True)
+class TestOneRowPerCard:
+    """Before the constraint, the migration keeps one copy of each cached card."""
+
+    @pytest.fixture(autouse=True)
+    def _leave_the_database_migrated(self):
+        yield
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM organizations_paymentmethod")
+            cursor.execute("DELETE FROM organizations_customer")
+        migrate_to_latest()
+
+    @staticmethod
+    def _customer(apps, name):
+        Organization = apps.get_model(APP, "Organization")
+        Customer = apps.get_model(APP, "Customer")
+        organization = Organization.objects.create(name=name, slug=name.lower())
+        return Customer.objects.create(organization=organization)
+
+    @staticmethod
+    def _card(apps, customer, stripe_id, is_default):
+        PaymentMethod = apps.get_model(APP, "PaymentMethod")
+        return PaymentMethod.objects.create(
+            customer_id=customer.pk, stripe_id=stripe_id, is_default=is_default
+        )
+
+    def test_the_default_copy_is_kept(self):
+        old = migrate_to(_bracket(UNIQUE_CARD)[0])
+        customer = self._customer(old, "Twice")
+        default = self._card(old, customer, "pm_twice", is_default=True)
+        self._card(old, customer, "pm_twice", is_default=False)
+
+        new = migrate_to(_bracket(UNIQUE_CARD)[1])
+
+        PaymentMethod = new.get_model(APP, "PaymentMethod")
+        assert list(PaymentMethod.objects.values_list("pk", flat=True)) == [default.pk]
+
+    def test_otherwise_the_newest_copy_is_kept(self):
+        old = migrate_to(_bracket(UNIQUE_CARD)[0])
+        customer = self._customer(old, "Spare")
+        self._card(old, customer, "pm_spare", is_default=False)
+        newest = self._card(old, customer, "pm_spare", is_default=False)
+
+        new = migrate_to(_bracket(UNIQUE_CARD)[1])
+
+        PaymentMethod = new.get_model(APP, "PaymentMethod")
+        assert list(PaymentMethod.objects.values_list("pk", flat=True)) == [newest.pk]
+
+    def test_other_cards_are_left_alone(self):
+        old = migrate_to(_bracket(UNIQUE_CARD)[0])
+        customer = self._customer(old, "Others")
+        self._card(old, customer, "pm_dup", is_default=True)
+        self._card(old, customer, "pm_dup", is_default=False)
+        self._card(old, customer, "pm_alone", is_default=False)
+        self._card(old, customer, "", is_default=False)
+        self._card(old, customer, "", is_default=False)
+
+        new = migrate_to(_bracket(UNIQUE_CARD)[1])
+
+        PaymentMethod = new.get_model(APP, "PaymentMethod")
+        assert sorted(PaymentMethod.objects.values_list("stripe_id", flat=True)) == [
+            "",
+            "",
+            "pm_alone",
+            "pm_dup",
+        ]
+
+    def test_a_second_copy_is_refused_after(self):
+        old = migrate_to(_bracket(UNIQUE_CARD)[0])
+        customer = self._customer(old, "After")
+
+        new = migrate_to(_bracket(UNIQUE_CARD)[1])
+
+        self._card(new, customer, "pm_after", is_default=True)
+        with pytest.raises(IntegrityError):
+            self._card(new, customer, "pm_after", is_default=False)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestRequireAPrice:
+    """0089 makes every line name a price, and names those that do not."""
+
+    @pytest.fixture(autouse=True)
+    def _leave_the_database_migrated(self):
+        yield
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM organizations_subscriptionitem")
+            cursor.execute("DELETE FROM organizations_subscription")
+        migrate_to_latest()
+
+    def test_a_line_with_no_price_is_named(self):
+        old = migrate_to(_bracket(PRICE_REQUIRED)[0])
+        organization = old.get_model(APP, "Organization").objects.create(
+            name="Unpriced", slug="unpriced"
+        )
+        old.get_model(APP, "SubscriptionItem").objects.create(
+            subscription=old.get_model(APP, "Subscription").objects.create(
+                organization=organization
+            ),
+            plan=old.get_model(APP, "Plan").objects.create(
+                name="Legacy", slug="legacy"
+            ),
+        )
+
+        with pytest.raises(RuntimeError, match="unpriced: legacy") as refused:
+            migrate_to(_bracket(PRICE_REQUIRED)[1])
+
+        # The fix it names must exist: this release deletes backfill_plan_prices.
+        assert "backfill_plan_prices" not in str(refused.value)
+        assert "plan_price" in str(refused.value)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestPlanProductBecomesItsService:
+    """0089 moves `Plan.product` onto the Service it names, then drops it."""
+
+    @pytest.fixture(autouse=True)
+    def _leave_the_database_migrated(self):
+        yield
+        migrate_to_latest()
+
+    @staticmethod
+    def _plans_with_products(apps):
+        """A Sunlight plan and a MuckRock one."""
+        Plan = apps.get_model(APP, "Plan")
+        # The current model: only the organizations app is rolled back.
+        for slug in ("sunlight-research-desk", "muckrock"):
+            ServiceFactory(slug=slug)
+        for slug, product in [
+            ("svc-sunlight", "sunlight"),
+            ("svc-muckrock", "muckrock"),
+        ]:
+            Plan.objects.create(name=slug, slug=slug, product=product)
+
+    def test_sunlight_lands_on_the_sunlight_research_desk(self):
+        before, target = PLAN_SERVICE
+        self._plans_with_products(migrate_to(before))
+
+        new = migrate_to(target)
+
+        Plan = new.get_model(APP, "Plan")
+        services = dict(
+            Plan.objects.filter(slug__startswith="svc-").values_list(
+                "slug", "service__slug"
+            )
+        )
+        assert services == {
+            "svc-sunlight": "sunlight-research-desk",
+            "svc-muckrock": "muckrock",
+        }
+        # The cap counts plans by this constant, so it must name the same row.
+        assert services["svc-sunlight"] == SUNLIGHT_SERVICE_SLUG
+
+    def test_rolling_back_restores_the_product(self):
+        before, target = PLAN_SERVICE
+        self._plans_with_products(migrate_to(before))
+        migrate_to(target)
+
+        old = migrate_to(before)
+
+        Plan = old.get_model(APP, "Plan")
+        products = dict(
+            Plan.objects.filter(slug__startswith="svc-").values_list("slug", "product")
+        )
+        assert products == {
+            "svc-sunlight": "sunlight",
+            "svc-muckrock": "muckrock",
+        }
+
+    def test_a_product_with_no_service_gets_a_placeholder_one(self):
+        """Dropping the column after would otherwise lose the product for good."""
+        before, target = PLAN_SERVICE
+        old = migrate_to(before)
+        old.get_model(APP, "Plan").objects.create(
+            name="Scout", slug="svc-scoutpost", product="scoutpost"
+        )
+
+        new = migrate_to(target)
+
+        plan = new.get_model(APP, "Plan").objects.get(slug="svc-scoutpost")
+        assert (plan.service.slug, plan.service.name) == ("scoutpost", "Scoutpost")
+        assert plan.service.icon.url
+
+        back = migrate_to(before)
+        plan = back.get_model(APP, "Plan").objects.get(slug="svc-scoutpost")
+        assert plan.product == "scoutpost"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestLegacySunlightPlansGetTheirService:
+    """0092 puts the Sunlight plans sold before services on the Sunlight one."""
+
+    @pytest.fixture(autouse=True)
+    def _leave_the_database_migrated(self):
+        yield
+        migrate_to_latest()
+
+    @staticmethod
+    def _plans(apps, services):
+        """Each slug on the service named beside it, None for no service."""
+        Plan = apps.get_model(APP, "Plan")
+        Service = apps.get_model("services", "Service")
+        for slug, service in services.items():
+            Plan.objects.update_or_create(
+                slug=slug,
+                defaults={
+                    "name": slug,
+                    "service": service and Service.objects.get(slug=service),
+                },
+            )
+
+    @staticmethod
+    def _services(apps, slugs):
+        Plan = apps.get_model(APP, "Plan")
+        return dict(
+            Plan.objects.filter(slug__in=slugs).values_list("slug", "service__slug")
+        )
+
+    def test_legacy_plans_without_a_service_count_as_sunlight(self):
+        before, target = _bracket(LEGACY_SUNLIGHT_SERVICE)
+        old = migrate_to(before)
+        for slug in (SUNLIGHT_SERVICE_SLUG, "muckrock"):
+            old.get_model("services", "Service").objects.get_or_create(
+                slug=slug, defaults={"name": slug}
+            )
+        plans = {
+            "sunlight-basic": None,
+            "sunlight-basic-annual": None,
+            "sunlight-premium": None,
+            "sunlight-premium-annual": "muckrock",
+            "unrelated": None,
+        }
+        self._plans(old, plans)
+
+        new = migrate_to(target)
+
+        assert self._services(new, plans) == {
+            "sunlight-basic": SUNLIGHT_SERVICE_SLUG,
+            "sunlight-basic-annual": SUNLIGHT_SERVICE_SLUG,
+            "sunlight-premium": SUNLIGHT_SERVICE_SLUG,
+            # A service set by hand is left alone.
+            "sunlight-premium-annual": "muckrock",
+            "unrelated": None,
+        }

@@ -1,7 +1,7 @@
 # Django
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.db.models import Q
 from django.urls import reverse
 from django.utils.timezone import get_current_timezone, localtime
@@ -10,19 +10,21 @@ from django.utils.translation import gettext_lazy as _
 # Standard Library
 import logging
 import sys
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
 from functools import cached_property
 
 # Third Party
 import stripe
 from autoslug import AutoSlugField
+from dateutil.relativedelta import relativedelta
 
 # Squarelet
 from squarelet.core.storage import private_storage
-from squarelet.core.utils import is_production_env, mailchimp_journey
+from squarelet.core.utils import file_path, is_production_env, mailchimp_journey
 from squarelet.organizations.payments.base import PaymentActionRequired
 from squarelet.organizations.payments.exceptions import SubscriptionError
 from squarelet.organizations.payments.factory import get_payment_provider
+from squarelet.organizations.plan_mapping import SUNLIGHT_SERVICE_SLUG, tier_of
 from squarelet.organizations.querysets import (
     ChargeQuerySet,
     EntitlementGrantQuerySet,
@@ -253,9 +255,9 @@ class Customer(models.Model):
         cache is cleared automatically by ``save_payment_cache``
         and ``clear_payment_cache``.
         """
-        sentinel = object()
-        cached = getattr(self, "_default_pm_cache", sentinel)
-        if cached is not sentinel:
+        missing = object()
+        cached = getattr(self, "_default_pm_cache", missing)
+        if cached is not missing:
             return cached
         result = self.payment_methods.filter(is_default=True).first()
         self._default_pm_cache = result
@@ -313,29 +315,33 @@ class Customer(models.Model):
         last4 = getattr(details, "last4", "")
         exp_month = getattr(details, "exp_month", None)
         exp_year = getattr(details, "exp_year", None)
-        pm = self.default_payment_method_obj()
-        if pm:
-            pm.method_type = method_type
-            pm.brand = brand
-            pm.last4 = last4
-            pm.exp_month = exp_month
-            pm.exp_year = exp_year
-            pm.stripe_id = stripe_id
-            pm.save()
-        else:
-            self.payment_methods.filter(is_default=True).update(is_default=False)
-            PaymentMethod.objects.update_or_create(
-                customer=self,
-                is_default=True,
-                defaults={
-                    "method_type": method_type,
-                    "brand": brand,
-                    "last4": last4,
-                    "exp_month": exp_month,
-                    "exp_year": exp_year,
-                    "stripe_id": stripe_id,
-                },
-            )
+        with transaction.atomic():
+            # handle_payment_method_attached takes the same lock, so only one
+            # caches the card.
+            type(self).objects.select_for_update().get(pk=self.pk)
+            # attached may already hold this card as non-default; caching it
+            # again would break every lookup by stripe_id.
+            self.payment_methods.filter(stripe_id=stripe_id, is_default=False).delete()
+            pm = self.payment_methods.filter(is_default=True).first()
+            if pm:
+                pm.method_type = method_type
+                pm.brand = brand
+                pm.last4 = last4
+                pm.exp_month = exp_month
+                pm.exp_year = exp_year
+                pm.stripe_id = stripe_id
+                pm.save()
+            else:
+                PaymentMethod.objects.create(
+                    customer=self,
+                    is_default=True,
+                    method_type=method_type,
+                    brand=brand,
+                    last4=last4,
+                    exp_month=exp_month,
+                    exp_year=exp_year,
+                    stripe_id=stripe_id,
+                )
         self._invalidate_pm_cache()
 
     def clear_payment_cache(self):
@@ -389,8 +395,9 @@ def _stripe_price_id(stripe_item):
     return None
 
 
-def _proration_for(line, item_id):
+def _proration_for(line, item_id=None):
     """Whether an invoice line is a proration for Stripe subscription item `item_id`.
+    If item_id is none, check if the line is a proration for any item.
 
     Newer API versions nest this under `parent`; older ones put it on the line.
     Subscript access: a StripeObject refuses `.get`.
@@ -398,13 +405,13 @@ def _proration_for(line, item_id):
     parent = line["parent"] if "parent" in line else None
     if parent and "subscription_item_details" in parent:
         details = parent["subscription_item_details"]
-        return bool(details["proration"]) and details["subscription_item"] == item_id
-    return (
-        "proration" in line
-        and bool(line["proration"])
-        and "subscription_item" in line
-        and line["subscription_item"] == item_id
-    )
+        proration, item = details["proration"], details["subscription_item"]
+    elif "proration" in line:
+        proration = line["proration"]
+        item = line["subscription_item"] if "subscription_item" in line else None
+    else:
+        return False
+    return bool(proration) and (item_id is None or item == item_id)
 
 
 class Cancellable:
@@ -433,6 +440,12 @@ class Cancellable:
         self.cancel_at = None
 
 
+LIVE_ON_THE_SAME_BILLING = (
+    "This organization already has a live subscription on the same billing.  "
+    "These plans can be added to it once this one ends."
+)
+
+
 class Subscription(Cancellable, models.Model):
     """A subscription on Stripe.
 
@@ -441,6 +454,9 @@ class Subscription(Cancellable, models.Model):
     an organization needs one subscription per combination it holds - what the
     uniqueness constraint below encodes.
     """
+
+    # Its whole life on Stripe lives here: start, cancel, uncancel, extend.
+    # pylint: disable=too-many-public-methods
 
     INTERVAL_CHOICES = [
         ("monthly", _("Monthly")),
@@ -567,6 +583,17 @@ class Subscription(Cancellable, models.Model):
         if not items:
             return True
         return any(item.plan.auto_renew for item in items)
+
+    @property
+    def end_date(self):
+        """The day this subscription stops, or None while it renews.
+
+        `cancel_at` first: a fixed term billed monthly ends months after
+        `next_date`.
+        """
+        if not self.cancelled:
+            return None
+        return self.cancel_at or self.next_date
 
     @property
     def next_date(self):
@@ -795,6 +822,10 @@ class Subscription(Cancellable, models.Model):
         `proration_behavior`), so it may need authenticating and produces an
         invoice worth keeping.  No-op for an invoiced organization.
         """
+        # Its latest invoice is the one it hasn't paid yet, which reads as
+        # waiting on a card.
+        if self.collection_method == "send_invoice":
+            return
         self._check_3ds_action_required(stripe_subscription)
         self._sync_latest_invoice(stripe_subscription)
 
@@ -837,10 +868,7 @@ class Subscription(Cancellable, models.Model):
             .exclude(pk=self.pk)
             .exists()
         ):
-            raise SubscriptionError(
-                "This organization already has a live subscription on the same "
-                "billing.  These plans can be added to it once this one ends."
-            )
+            raise SubscriptionError(LIVE_ON_THE_SAME_BILLING)
         customer = self.organization.customer()
         if not customer.stripe_payment_method_id:
             raise ValidationError(
@@ -849,16 +877,111 @@ class Subscription(Cancellable, models.Model):
                     "Please add a payment method before re-subscribing."
                 )
             )
-        if self.stripe_subscription:
-            updated = (
-                get_payment_provider()
-                .get_subscription_service()
-                .uncancel(self.stripe_subscription)
+        with transaction.atomic():
+            # Saved before Stripe hears of it: a same-shape purchase made since
+            # the check fails here, not after Stripe has resumed billing.
+            self.clear_cancellation()
+            try:
+                with transaction.atomic():
+                    self.save()
+            except IntegrityError as exc:
+                self.refresh_from_db()
+                raise SubscriptionError(LIVE_ON_THE_SAME_BILLING) from exc
+            if self.stripe_subscription:
+                updated = (
+                    get_payment_provider()
+                    .get_subscription_service()
+                    .uncancel(self.stripe_subscription)
+                )
+                if updated:
+                    self.cache_stripe_subscription_fields(updated)
+                    self.save()
+
+    @property
+    def extended(self):
+        """Whether this already runs past its current period."""
+        return bool(
+            self.cancelled
+            and self.cancel_at
+            and self.next_date
+            and self.cancel_at > self.next_date
+        )
+
+    @property
+    def awaiting_payment(self):
+        """Does any of this subscription's invoices still need paying?"""
+        return self.invoices.exclude(status__in=["paid", "void"]).exists()
+
+    def check_extendable(self):
+        """Raise SubscriptionError saying why this can't be extended now.
+
+        Reads the subscription from Stripe, so it can raise a StripeError too.
+        """
+        if self.kind != "one_off":
+            raise SubscriptionError("Only a one-time purchase can be extended.")
+        if self.extended:
+            raise SubscriptionError(f"This already runs until {self.end_date}.")
+        stripe_sub = self.stripe_subscription
+        if stripe_sub is None:
+            raise SubscriptionError("This purchase has ended.")
+        # Stripe calls an invoiced subscription active before its invoice is paid.
+        if stripe_sub.status != "active" or self.awaiting_payment:
+            raise SubscriptionError(
+                "This purchase can be extended once its payment has gone through."
             )
-            if updated:
-                self.cache_stripe_subscription_fields(updated)
-        self.clear_cancellation()
+
+    @transaction.atomic
+    def extend(self):
+        """Run a one-time purchase for one more term, charged when it renews.
+
+        Returns the new end date.  Stripe is changed last, so make any other
+        writes in the same transaction before calling this.
+        """
+        self.check_extendable()
+        if (
+            self.collection_method == "charge_automatically"
+            and not self.organization.customer().stripe_payment_method_id
+        ):
+            raise ValidationError(
+                _(
+                    "No payment method on file. "
+                    "Please add a payment method before extending."
+                )
+            )
+        new_end = self.next_term_end
+        self.mark_cancelled(new_end)
         self.save()
+        # Last: a database write after it would roll back without undoing it.
+        get_payment_provider().get_subscription_service().modify(
+            self.subscription_id,
+            cancel_at=int(new_end.timestamp()),
+            # Ending off a period boundary would prorate the last term.
+            proration_behavior="none",
+        )
+        return self.cancel_at
+
+    @property
+    def next_term_end(self):
+        """When the term after this one would end, as Stripe bills it.
+
+        Stripe counts periods from the anchor's day, so a term billed from the
+        31st that ends on Feb 28 runs to Mar 31, not Mar 28.  Raises
+        SubscriptionError when Stripe has no current period for it.
+        """
+        stripe_sub = self.stripe_subscription
+        period_end = (
+            get_payment_provider()
+            .get_subscription_service()
+            .get_current_period_end(stripe_sub)
+        )
+        if period_end is None:
+            raise SubscriptionError("Stripe has no current term for this purchase.")
+        period_end = datetime.fromtimestamp(period_end, tz=dt_timezone.utc)
+        anchor = datetime.fromtimestamp(
+            stripe_sub["billing_cycle_anchor"], tz=dt_timezone.utc
+        )
+        months = 12 if self.interval == "annual" else 1
+        return period_end + relativedelta(months=months, day=anchor.day)
 
     def sync_to_stripe(self, payment_method="card"):
         """Make Stripe match this subscription, from whatever state it is in.
@@ -897,10 +1020,12 @@ class Subscription(Cancellable, models.Model):
 
         A card payer gets the invoice at the moment they act; Stripe's
         default would defer it to the upcoming invoice, leaving
-        `settle_added_line` nothing to authenticate.  Invoiced organizations
-        stay on the default deliberately.
+        `settle_added_line` nothing to authenticate.  So does an annual
+        invoiced organization, whose next invoice could be a year away.  One
+        invoiced monthly waits for its next invoice, at most a month off,
+        rather than getting a second one mid-term.
         """
-        if self.collection_method == "send_invoice":
+        if self.collection_method == "send_invoice" and self.interval == "monthly":
             return "create_prorations"
         return "always_invoice"
 
@@ -910,18 +1035,27 @@ class Subscription(Cancellable, models.Model):
         `proration_behavior` overrides the subscription's own for one call;
         "none" for a change that leaves what the customer pays alone.
         """
-        if self.stripe_subscription:
+        stripe_sub = self.stripe_subscription
+        if stripe_sub:
             # A line sent without a `stripe_item_id` asks Stripe to *add* it,
             # which it refuses - the Price is already on the subscription.
-            self.sync_stripe_item_ids(self.stripe_subscription)
+            self.sync_stripe_item_ids(stripe_sub)
+            fixed_end = self.stripe_end_after_period(stripe_sub)
+            if fixed_end:
+                # Either `cancel_at_period_end` value wipes this date on Stripe.
+                cancellation = {"cancel_at": fixed_end}
+            else:
+                # `not auto_renew` alone would reverse a pending cancellation
+                # on the next unrelated change.
+                cancellation = {
+                    "cancel_at_period_end": self.cancelled or not self.auto_renew
+                }
             updated = (
                 get_payment_provider()
                 .get_subscription_service()
                 .modify(
                     self.subscription_id,
-                    # `not auto_renew` alone would reverse a pending
-                    # cancellation on the next unrelated change.
-                    cancel_at_period_end=self.cancelled or not self.auto_renew,
+                    **cancellation,
                     items=self.stripe_items(include_ids=True),
                     # Deriving this from `annual` stops auto-charging annual
                     # card payers.
@@ -936,12 +1070,32 @@ class Subscription(Cancellable, models.Model):
             if updated:
                 self.cache_stripe_subscription_fields(updated)
                 self.sync_stripe_item_ids(updated)
+            if fixed_end:
+                self.mark_cancelled(
+                    datetime.fromtimestamp(fixed_end, tz=get_current_timezone())
+                )
             # Clearing this here would revive a cancelled subscription on any
             # unrelated line change.
-            if self.cancelled or not self.auto_renew:
+            elif self.cancelled or not self.auto_renew:
                 self.mark_cancelled(self.current_period_end)
             self.save()
             return updated
+        return None
+
+    @staticmethod
+    def stripe_end_after_period(stripe_sub):
+        """Stripe's own end date, as a timestamp, when it is past this period.
+
+        A fixed term billed monthly ends this way; anything else is None.
+        """
+        cancel_at = stripe_sub["cancel_at"] if "cancel_at" in stripe_sub else None
+        period_end = (
+            get_payment_provider()
+            .get_subscription_service()
+            .get_current_period_end(stripe_sub)
+        )
+        if cancel_at and period_end and cancel_at > period_end:
+            return cancel_at
         return None
 
     class Meta:
@@ -1033,12 +1187,7 @@ class SubscriptionItem(models.Model):
         to="organizations.PlanPrice",
         on_delete=models.PROTECT,
         related_name="subscription_items",
-        blank=True,
-        null=True,
-        help_text=_(
-            "The price this subscription is billed at.  Nullable until every "
-            "subscription has been migrated off the legacy plan foreign key."
-        ),
+        help_text=_("The price this line is billed at"),
     )
 
     granted_reason = models.TextField(
@@ -1072,6 +1221,13 @@ class SubscriptionItem(models.Model):
     def __str__(self):
         plan_name = self.plan.name if self.plan else "Free"
         return f"SubscriptionItem: {self.subscription.organization} to {plan_name}"
+
+    def clean(self):
+        # The daily job won't end a paid line: Stripe would go on billing it.
+        if self.ends_on and not self.is_free:
+            raise ValidationError(
+                {"ends_on": _("Only a free line can end on a date of its own.")}
+            )
 
     @property
     def organization(self):
@@ -1147,7 +1303,8 @@ class SubscriptionItem(models.Model):
 
         Raises SubscriptionError for a change of interval or kind, which
         belongs on another subscription; from a negotiated rate, which belongs
-        to one tier; and for a nonprofit line to a plan with no nonprofit rate.
+        to one tier; for a nonprofit line to a plan with no nonprofit rate;
+        and to a plan with no price at all.
         """
         if self.plan_price_id and self.plan_price.code:
             raise SubscriptionError(
@@ -1162,6 +1319,10 @@ class SubscriptionItem(models.Model):
             raise SubscriptionError(
                 f"Cannot change {self.plan} to {plan} in place: {plan} has no "
                 f"nonprofit rate."
+            )
+        if plan_price is None:
+            raise SubscriptionError(
+                f"Cannot change {self.plan} to {plan}: {plan} has no price"
             )
         if plan_price:
             interval = plan_price.interval
@@ -1181,6 +1342,10 @@ class SubscriptionItem(models.Model):
                 f"{self.subscription.kind} and the other {kind}, and those never "
                 f"share a subscription.  Remove the line and add the new plan."
             )
+
+        if plan_price:
+            # As in start(): the price may have missed Stripe when made.
+            plan_price.ensure_stripe_price()
 
         # Identified while the price still matches, or the item is sent with no
         # id, which Stripe adds alongside the old one: billed for both.
@@ -1417,8 +1582,16 @@ class SubscriptionItem(models.Model):
         )
 
 
+def plan_file_path(instance, filename):
+    return file_path("plan_icons", instance, filename)
+
+
 class Plan(models.Model):
     """Plans that organizations can subscribe to"""
+
+    # pylint: disable=too-many-public-methods
+
+    CHECKOUT_INTERVALS = ("annual", "monthly")
 
     objects = PlanQuerySet.as_manager()
 
@@ -1431,28 +1604,19 @@ class Plan(models.Model):
         help_text=_("A unique slug to identify the plan"),
     )
 
-    PRODUCT_CHOICES = [
-        ("muckrock", _("MuckRock")),
-        ("documentcloud", _("DocumentCloud")),
-        ("sunlight", _("Sunlight")),
-        ("scoutpost", _("Scoutpost")),
-    ]
-
-    product = models.CharField(
-        _("product"),
-        max_length=20,
-        choices=PRODUCT_CHOICES,
+    service = models.ForeignKey(
+        "services.Service",
+        on_delete=models.SET_NULL,
+        null=True,
         blank=True,
-        default="",
+        related_name="plans",
+        verbose_name=_("service"),
         help_text=_(
-            "Which product this plan is marketed under, for grouping tiers on "
+            "Which service this plan is marketed under, for grouping tiers on "
             "the plan page.  This is a display label, not a description of "
-            "what the plan grants - most plans span more than one product "
-            "(Sunlight tiers grant MuckRock and DocumentCloud entitlements but "
-            "are still marketed as Sunlight).  Do NOT use this to decide "
-            "whether a plan switch is an upgrade or an unrelated addition; "
-            "compare the entitlement client sets instead.  Blank on legacy "
-            "plans not yet mapped to a tier."
+            "what the plan grants - most plans span more than one service.  "
+            "Do NOT use this to decide whether a plan switch is an upgrade; "
+            "compare the entitlement client sets instead."
         ),
     )
     stripe_product_id = models.CharField(
@@ -1488,6 +1652,14 @@ class Plan(models.Model):
         help_text=_("The additional cost per month per user over the minimum"),
     )
 
+    archived = models.BooleanField(
+        _("archived"),
+        default=False,
+        help_text=_(
+            "Retired: nobody is on it and it can no longer be bought.  Kept "
+            "rather than deleted because the change log references it."
+        ),
+    )
     public = models.BooleanField(
         _("public"),
         default=False,
@@ -1573,9 +1745,40 @@ class Plan(models.Model):
         blank=True,
         help_text=_("Detailed description of the plan, in Markdown"),
     )
+    icon = models.ImageField(
+        _("icon"),
+        upload_to=plan_file_path,
+        blank=True,
+        help_text=_("Icon for the plan"),
+    )
 
     class Meta:
         ordering = ("slug",)
+
+    def clean(self):
+        # A flat Price can't bill per user; extra units are a usage pack.
+        if self.price_per_user and not self.pk:
+            raise ValidationError(
+                {
+                    "price_per_user": _(
+                        "New plans are priced flat; sell extra units as a "
+                        "usage pack instead."
+                    )
+                }
+            )
+        # Archiving under subscribers hides their plan from renewal choices.
+        if self.archived and self.pk:
+            lines = self.subscription_items.count()
+            if lines:
+                raise ValidationError(
+                    {
+                        "archived": _(
+                            "%(count)d subscription line(s) are still on this "
+                            "plan; move or remove them before archiving it."
+                        )
+                        % {"count": lines}
+                    }
+                )
 
     def __str__(self):
         return self.name
@@ -1617,20 +1820,120 @@ class Plan(models.Model):
         """Effective benefits for display, with resource quantities filled in."""
         return format_benefits(self.get_benefit_templates(), self.get_resources())
 
+    @property
+    def list_price(self):
+        """The price a purchase of this row is sold at, at its own interval.
+
+        Resolved as a purchase is, so the pages that show it show what is
+        charged; None when it isn't for sale.
+        """
+        _plan, price = SubscriptionItem.objects.resolve_purchase(self)
+        return price
+
     def requires_payment(self):
         """Does this plan require immediate payment?
-        Free plans never require payment
-        Annual payments are invoiced and do not require payment at time of purchase
+
+        Free plans never require payment.  Annual payments are invoiced and
+        do not require payment at time of purchase.  Read off the list
+        price, so a plan with nothing to sell needs no payment either.
         """
-        return not self.free and not self.annual
+        price = self.list_price
+        return price is not None and price.amount > 0 and price.interval == "monthly"
 
     def has_available_slots(self):
         """Check if new subscriptions are allowed for this plan"""
         # Only Sunlight plans have subscription limits
-        if self.slug.startswith("sunlight-") and self.wix:
+        if self.is_sunlight_plan and self.wix:
             current_count = SubscriptionItem.objects.sunlight_active_count()
             return current_count < settings.MAX_SUNLIGHT_SUBSCRIPTIONS
         return True
+
+    def checkout_prices(self, interval, nonprofit):
+        """The price buying this plan at `interval` bills, and its list price.
+
+        Resolved as `add_subscription` resolves them, so checkout quotes what is
+        billed. `(None, None)` when the plan has no price at `interval`.
+        """
+        resolve = SubscriptionItem.objects.resolve_purchase
+        _plan, standard = resolve(self, interval=interval)
+        if nonprofit:
+            _plan, discounted = resolve(self, nonprofit=True, interval=interval)
+            if discounted is not None:
+                return discounted, standard
+        return standard, standard
+
+    def default_interval(self, nonprofit):
+        """Annual where this plan is sold annually, else monthly; None if neither."""
+        for interval in self.CHECKOUT_INTERVALS:
+            if self.checkout_prices(interval, nonprofit)[0] is not None:
+                return interval
+        return None
+
+    def get_checkout_url(self, organization):
+        """The checkout link for `organization`, which picks its interval on arrival.
+
+        None when `organization` may not buy this plan or it is sold at neither
+        interval; callers keep the plan page.
+        """
+        if not Plan.objects.choices(organization).filter(pk=self.pk).exists():
+            return None
+        return self._checkout_url(organization, {})
+
+    def _checkout_url(self, organization, intervals):
+        """`get_checkout_url` for an `organization` already known to be eligible."""
+        if not self.is_enterprise:
+            nonprofit = organization.nonprofit
+            if nonprofit not in intervals:
+                intervals[nonprofit] = self.default_interval(nonprofit)
+            if intervals[nonprofit] is None:
+                return None
+        if organization.individual:
+            return reverse(
+                "users:plan",
+                kwargs={"username": organization.user.username, "plan_slug": self.slug},
+            )
+        return reverse(
+            "organizations:plan",
+            kwargs={"slug": organization.slug, "plan_slug": self.slug},
+        )
+
+    def eligible_accounts(self, user):
+        """The accounts `user` may buy this plan for: their own, then the
+        organizations they administer, by name."""
+        # pylint: disable=import-outside-toplevel
+        # Squarelet
+        from squarelet.organizations.models.organization import Organization
+
+        if self.archived:
+            return []
+        accounts = Q(pk__in=[])
+        if self.for_individuals:
+            accounts |= Q(uuid=user.individual_organization_id)
+        if self.for_groups:
+            accounts |= Q(
+                memberships__user=user, memberships__admin=True, individual=False
+            )
+        offered = (
+            Q() if self.public else Q(subscriptions__plans=self) | Q(private_plans=self)
+        )
+        return list(
+            Organization.objects.filter(accounts)
+            .filter(offered)
+            .select_related("user")
+            .distinct()
+            .order_by("-individual", "name")
+        )
+
+    def checkout_urls(self, user):
+        """`(organization, checkout url)` for each of `user`'s eligible accounts
+        this plan is sold to."""
+        intervals = {}
+        urls = []
+        for organization in self.eligible_accounts(user):
+            url = self._checkout_url(organization, intervals)
+            if url is not None:
+                urls.append((organization, url))
+        return urls
 
     def cost(self, users):
         """Total monthly cost for a given number of resource blocks
@@ -1646,9 +1949,22 @@ class Plan(models.Model):
         )
 
     @property
+    def is_enterprise(self):
+        """Enterprise page offers contact in place of checkout."""
+        return self.slug.startswith("sunlight-enterprise")
+
+    @property
     def is_sunlight_plan(self):
-        """Check if this is a Sunlight Research Center plan"""
-        return self.slug.startswith("sunlight-")
+        """Whether this plan is marketed under Sunlight Research Center.
+
+        By its own service, or its tier's: a negotiated row such as the cohort
+        sells a Sunlight tier, and counts toward the cap like one.
+        """
+        tier = tier_of(self.slug)
+        service = self.service
+        return (service is not None and service.slug == SUNLIGHT_SERVICE_SLUG) or (
+            tier != self.slug and tier.startswith("sunlight-")
+        )
 
     @property
     def nonprofit_variant_slug(self):
@@ -1696,51 +2012,62 @@ class Plan(models.Model):
         return product.id
 
     def make_stripe_plan(self):
-        """Create the plan on stripe"""
-        if not self.free:
-            try:
-                # set up the pricing for groups and individuals
-                # convert dollar amounts to cents for stripe
-                if self.for_groups:
-                    kwargs = {
-                        "billing_scheme": "tiered",
-                        "tiers": [
-                            {
-                                "flat_amount": 100 * self.base_price,
-                                "up_to": self.minimum_users,
-                            },
-                            {"unit_amount": 100 * self.price_per_user, "up_to": "inf"},
-                        ],
-                        "tiers_mode": "graduated",
-                    }
-                else:
-                    kwargs = {
-                        "billing_scheme": "per_unit",
-                        "amount": 100 * self.base_price,
-                    }
-                get_payment_provider().get_plan_service().create(
-                    plan_id=self.stripe_id,
-                    currency="usd",
-                    interval="year" if self.annual else "month",
-                    product={"name": self.name, "unit_label": "Seats"},
-                    **kwargs,
-                )
-            except stripe.InvalidRequestError:  # pragma: no cover
-                # if the plan already exists, just skip
-                pass
+        """Give a newly created plan a Stripe Product and a list Price.
 
-    def delete_stripe_plan(self):
-        """Remove a stripe plan"""
-        try:
-            plan_service = get_payment_provider().get_plan_service()
-            plan = plan_service.retrieve(self.stripe_id)
-            # We also want to remove the associated product
-            product = plan_service.retrieve_product(plan.product)
-            plan_service.delete(plan)
-            plan_service.delete_product(product)
-        except stripe.InvalidRequestError:
-            # if the plan or product do not exist, just skip
-            pass
+        The price row is made even for a free plan, which gets no Stripe
+        Price, so every plan has a price a subscription can point at.
+        """
+        if self.price_per_user:
+            # A flat Price has no per-user tier; extra blocks sell as a pack.
+            # Say so, or the rate is silently dropped.
+            logger.warning(
+                "Plan %s was created with price_per_user=%s, which the "
+                "consolidated pricing model does not use - sell the extra "
+                "units as a usage pack instead.",
+                self.slug,
+                self.price_per_user,
+            )
+
+        price, _ = self.prices.get_or_create(
+            interval="annual" if self.annual else "monthly",
+            label="standard",
+            code="",
+            defaults={"amount": 100 * self.base_price, "currency": "usd"},
+        )
+        price.ensure_stripe_price()
+        return price
+
+    def archive_stripe_plan(self):
+        """Retire this plan's Stripe objects: every Price, then the Product.
+
+        Stripe can't delete a Price, so retiring means deactivating.  Free and
+        comped rows go too, so a retired plan no longer resolves.  Safe to run
+        twice.
+        """
+        plan_service = get_payment_provider().get_plan_service()
+
+        for price in self.prices.filter(active=True):
+            if price.stripe_price_id:
+                _archive_on_stripe(plan_service.archive_price, price.stripe_price_id)
+            price.active = False
+            price.save(update_fields=["active"])
+
+        if self.stripe_product_id:
+            _archive_on_stripe(plan_service.archive_product, self.stripe_product_id)
+
+
+def _archive_on_stripe(archive, stripe_id):
+    """Archive one Stripe object, logging rather than raising a failure.
+
+    Runs after commit, often for many plans at once; one error must not stop
+    the rest.  The inactive local row already stops new sales.
+    """
+    try:
+        archive(stripe_id)
+    except stripe.InvalidRequestError:
+        pass  # Already inactive or gone.
+    except stripe.StripeError as exc:
+        logger.error("[PLAN] Could not archive %s on Stripe: %s", stripe_id, exc)
 
 
 class PlanPrice(models.Model):
@@ -2345,6 +2672,12 @@ class PaymentMethod(models.Model):
                 fields=["customer"],
                 condition=models.Q(is_default=True),
                 name="unique_default_per_customer",
+            ),
+            # Webhooks look a card up by its Stripe id.
+            models.UniqueConstraint(
+                fields=["stripe_id"],
+                condition=~models.Q(stripe_id=""),
+                name="unique_payment_method_stripe_id",
             ),
         ]
 

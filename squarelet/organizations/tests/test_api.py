@@ -103,6 +103,8 @@ class TestOrganizationAPI:
     def test_retrieve_consent(self, user_factory, client, mocker):
         user = user_factory()
         organization = OrganizationFactory(admins=[user])
+        client.scope = ["read_organization"]
+        client.save()
         token = create_token(user=None, client=client, scope=["read_organization"])
         UserConsent.objects.create(
             user=user,
@@ -126,6 +128,8 @@ class TestOrganizationAPI:
     def test_retrieve_without_consent(self, user_factory, client, mocker):
         user = user_factory()
         organization = OrganizationFactory(admins=[user])
+        client.scope = ["read_organization"]
+        client.save()
         token = create_token(user=None, client=client, scope=["read_organization"])
 
         api_client = APIClient()
@@ -141,6 +145,8 @@ class TestOrganizationAPI:
     def test_retrieve_wrong_consent(self, user_factory, client, mocker):
         user = user_factory()
         organization = OrganizationFactory(admins=[user])
+        client.scope = ["read_organization"]
+        client.save()
         token = create_token(user=None, client=client, scope=["read_organization"])
         another_client = ClientFactory()
         UserConsent.objects.create(
@@ -163,6 +169,8 @@ class TestOrganizationAPI:
     def test_retrieve_expired_consent(self, user_factory, client, mocker):
         user = user_factory()
         organization = OrganizationFactory(admins=[user])
+        client.scope = ["read_organization"]
+        client.save()
         token = create_token(user=None, client=client, scope=["read_organization"])
         UserConsent.objects.create(
             user=user,
