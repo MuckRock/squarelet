@@ -400,10 +400,10 @@ class BasePlans(SubscriptionObjectMixin, DetailView):
         )
 
         held_tiers = {
-            tier_of(slug)
-            for slug in organization.subscription_items.exclude(
+            tier_of(line.plan.slug): line.subscription
+            for line in organization.subscription_items.exclude(
                 subscription__kind="free"
-            ).values_list("plan__slug", flat=True)
+            ).select_related("plan", "subscription")
         }
 
         services = {}
@@ -414,7 +414,7 @@ class BasePlans(SubscriptionObjectMixin, DetailView):
             plan.nonprofit = any(
                 price.label == "nonprofit" for price in plan.display_prices
             )
-            plan.held = tier_of(plan.slug) in held_tiers
+            plan.held_subscription = held_tiers.get(tier_of(plan.slug))
             plan.checkout_url = self.reverse_subject("plan", plan_slug=plan.slug)
             services.setdefault(plan.service, []).append(plan)
         for service_plans in services.values():
@@ -893,9 +893,19 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
         url = self.get_purchase_redirect()
         return f"?{urlencode({'purchase_redirect': url})}" if url else ""
 
+    def held_subscription(self, plan):
+        """The paid subscription holding this plan's tier, or None."""
+        items = self.object.subscription_items
+        line = (
+            items.filter(plan__in=items.plans_of_tier(plan))
+            .exclude(subscription__kind="free")
+            .select_related("subscription")
+            .first()
+        )
+        return line.subscription if line else None
+
     def is_held(self, plan):
-        held = self.object.line_holding(plan)
-        return held is not None and held.subscription.kind != "free"
+        return self.held_subscription(plan) is not None
 
     def get_organization_choices(self, plan, interval):
         """`(organization, checkout url)` for each account the user may switch to.
@@ -943,7 +953,9 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
         if plan.is_enterprise:
             self.get_interval()
             context.update(
-                plan=plan, benefits=plan.get_benefits(), held=self.is_held(plan)
+                plan=plan,
+                benefits=plan.get_benefits(),
+                held_subscription=self.held_subscription(plan),
             )
             return context
         price, list_price = self.get_price(plan)
@@ -960,10 +972,12 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
                 + self.purchase_query()
             )
 
-        held = self.is_held(plan)
+        held_subscription = self.held_subscription(plan)
         # None when held, or when Stripe could not preview the charge.
         due_cents = (
-            None if held else SubscriptionItem.objects.due_on_start(organization, price)
+            None
+            if held_subscription
+            else SubscriptionItem.objects.due_on_start(organization, price)
         )
         due_today = None if due_cents is None else due_cents / 100
         customer = organization.customer()
@@ -977,12 +991,12 @@ class BasePlanCheckout(SubscriptionObjectMixin, DetailView):
             ),
             due_today=due_today,
             prorated=due_today is not None and due_today != price.amount_dollars,
-            held=held,
+            held_subscription=held_subscription,
             available=plan.has_available_slots(),
             invoice_available=self.can_pay_by_invoice(price),
             invoice_joining=(
                 None
-                if held
+                if held_subscription
                 else SubscriptionItem.objects.joining_subscription(
                     organization, price, "send_invoice"
                 )

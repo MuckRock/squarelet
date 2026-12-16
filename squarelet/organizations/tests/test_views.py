@@ -9,6 +9,7 @@ from django.http.response import Http404
 from django.test import Client
 from django.test.utils import CaptureQueriesContext, override_settings
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.http import urlencode
 
 # Standard Library
@@ -2440,8 +2441,75 @@ class TestPlans(ViewTestMixin):
         page = self.call_view(rf, admin, slug=organization.slug).render()
 
         (group,) = page.context_data["services"]
-        assert not group["plans"][0].held
+        assert group["plans"][0].held_subscription is None
         assert f"/plans/{comped.plan.slug}/".encode() in page.content
+
+    @pytest.mark.parametrize(
+        ("cancel_at", "offered"),
+        [(date(2027, 2, 28), True), (date(2027, 3, 31), False)],
+        ids=["in its term", "already extended"],
+    )
+    def test_a_held_one_time_purchase_shows_when_it_ends_and_offers_extend_over_manage(
+        self,
+        rf,
+        user_factory,
+        organization_factory,
+        plan_price_factory,
+        subscription_item_factory,
+        cancel_at,
+        offered,
+    ):
+        admin = user_factory()
+        organization = organization_factory(admins=[admin])
+        plan = plan_price_factory(plan__service=ServiceFactory()).plan
+        line = subscription_item_factory(
+            subscription__organization=organization,
+            subscription__kind="one_off",
+            subscription__stripe_status="active",
+            subscription__cancelled=True,
+            subscription__cancel_at=cancel_at,
+            subscription__current_period_end=datetime(
+                2027, 2, 28, 12, tzinfo=dt_timezone.utc
+            ),
+            plan=plan,
+        )
+
+        page = self.call_view(rf, admin, slug=organization.slug).render()
+
+        extend_url = (
+            f"/organizations/{organization.slug}"
+            f"/subscriptions/{line.subscription.pk}/extend"
+        )
+        assert f"Ends on <strong>{date_format(cancel_at)}</strong>".encode() in (
+            page.content
+        )
+        assert (extend_url.encode() in page.content) is offered
+        assert (b"Manage subscription" in page.content) is not offered
+
+    def test_a_held_renewing_plan_shows_when_it_renews_and_offers_no_extension(
+        self,
+        rf,
+        user_factory,
+        organization_factory,
+        plan_price_factory,
+        subscription_item_factory,
+    ):
+        admin = user_factory()
+        organization = organization_factory(admins=[admin])
+        plan = plan_price_factory(plan__service=ServiceFactory()).plan
+        subscription_item_factory(
+            subscription__organization=organization,
+            subscription__stripe_status="active",
+            subscription__current_period_end=datetime(
+                2027, 2, 28, 12, tzinfo=dt_timezone.utc
+            ),
+            plan=plan,
+        )
+
+        page = self.call_view(rf, admin, slug=organization.slug).render()
+
+        assert b"Renews on <strong>Feb. 28, 2027</strong>" in page.content
+        assert b"Extend subscription" not in page.content
 
     def test_subscribing_goes_to_the_plans_checkout(
         self, rf, user_factory, organization_factory, plan_price_factory
@@ -2486,7 +2554,7 @@ class TestPlans(ViewTestMixin):
 
         (group,) = response.context_data["services"]
         assert group["plans"] == [tier]
-        assert group["plans"][0].held
+        assert group["plans"][0].held_subscription is not None
 
     def test_a_member_who_is_not_an_admin_is_denied(
         self, rf, user_factory, organization_factory
@@ -3025,8 +3093,48 @@ class TestPlanCheckout(ViewTestMixin):
 
         response = self.view_page(rf, admin, organization, plan)
 
-        assert response.context_data["held"]
+        assert response.context_data["held_subscription"] is not None
         due_on_start.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("cancel_at", "offered"),
+        [(date(2027, 2, 28), True), (date(2027, 3, 31), False)],
+        ids=["in its term", "already extended"],
+    )
+    def test_a_held_one_time_purchase_shows_when_it_ends_and_offers_extend_over_manage(
+        self,
+        rf,
+        admin,
+        organization,
+        plan_price_factory,
+        subscription_item_factory,
+        cancel_at,
+        offered,
+    ):
+        plan = plan_price_factory(plan__name="Tier").plan
+        line = subscription_item_factory(
+            subscription__organization=organization,
+            subscription__kind="one_off",
+            subscription__stripe_status="active",
+            subscription__cancelled=True,
+            subscription__cancel_at=cancel_at,
+            subscription__current_period_end=datetime(
+                2027, 2, 28, 12, tzinfo=dt_timezone.utc
+            ),
+            plan=plan,
+        )
+
+        page = self.view_page(rf, admin, organization, plan).render()
+
+        extend_url = (
+            f"/organizations/{organization.slug}"
+            f"/subscriptions/{line.subscription.pk}/extend"
+        )
+        assert f"Ends on <strong>{date_format(cancel_at)}</strong>".encode() in (
+            page.content
+        )
+        assert (extend_url.encode() in page.content) is offered
+        assert (b"Manage subscription" in page.content) is not offered
 
     @pytest.mark.parametrize(
         "due, prorated", [(10_000, False), (4_000, True), (None, False)]

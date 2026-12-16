@@ -24,13 +24,9 @@
   <section class="card card--stack plan-card"{% if plan.service.theme_color %} style="--service-color: var({{ plan.service.theme_color }})"{% endif %}>
     {% include "subscriptions/includes/plan_summary.html" %}
 
-    {% if held %}
+    {% if held_subscription %}
       <div class="checkout-actions">
-        <p class="caption">{% trans "You are already subscribed to this plan." %}</p>
-        <a href="{% url subject|add:':subscriptions' subject_slug %}" class="btn primary ghost small">
-          {% icon "gear" %}
-          {% trans "Manage subscription" %}
-        </a>
+        {% include "subscriptions/includes/held_actions.html" with subscription=held_subscription %}
       </div>
     {% elif plan.is_enterprise %}
       {% include "subscriptions/includes/enterprise_actions.html" %}
@@ -43,7 +39,7 @@
         {{ plan.description|markdown }}
       </section>
     {% endif %}
-  {% elif not held %}
+  {% elif not held_subscription %}
     <section class="card card--stack">
       <h3>{% trans "Billing information" %}</h3>
       <dl class="checkout-rows">
