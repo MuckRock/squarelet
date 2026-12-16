@@ -119,15 +119,7 @@ function initSubscribeForm() {
     errors.textContent = "";
     postForm(form)
       .then(({ status, data }) => {
-        if (status === 402 && stripe) {
-          stripe.confirmCardPayment(data.client_secret).then((result: any) => {
-            if (result.error) {
-              fail(result.error.message);
-            } else {
-              window.location.href = data.redirect;
-            }
-          });
-        } else if (status >= 200 && status < 300) {
+        if (status >= 200 && status < 300) {
           window.location.href = data.redirect;
         } else {
           fail(data.error || GENERIC_ERROR);

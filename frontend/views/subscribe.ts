@@ -96,7 +96,7 @@ function initCardField(cardField: HTMLElement) {
   // The browser must not refill this with an old token.
   tokenInput.value = "";
 
-  // Submit by AJAX so a card needing 3DS can be confirmed before redirecting.
+  // A failed payment then shows its error beside the card field.
   async function submitViaAjax() {
     try {
       const response = await fetch(form!.action, {
@@ -106,14 +106,7 @@ function initCardField(cardField: HTMLElement) {
       });
       const data = await response.json();
 
-      if (response.status === 402) {
-        const confirmation = await stripe.confirmCardPayment(data.client_secret);
-        if (confirmation.error) {
-          showError(confirmation.error.message ?? "");
-        } else {
-          window.location.href = data.redirect;
-        }
-      } else if (response.status >= 200 && response.status < 300) {
+      if (response.status >= 200 && response.status < 300) {
         window.location.href = data.redirect;
       } else {
         showError(data.error || "An error occurred. Please try again.");

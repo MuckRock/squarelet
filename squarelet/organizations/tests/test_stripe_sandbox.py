@@ -138,14 +138,14 @@ def stripe_invoice_ids(subscription_id):
     }
 
 
-def with_card(organization, sandbox):
-    """Give the org a Stripe customer holding a usable test card.
+def with_card(organization, sandbox, token="tok_visa"):
+    """Give the org a Stripe customer holding a test card, usable by default.
 
     And an email address: Stripe refuses `send_invoice` without one, since
     that is where it would send the invoice.
     """
     customer = organization.customer()
-    customer.save_card("tok_visa")
+    customer.save_card(token)
     stripe_customer = customer.stripe_customer
     stripe.Customer.modify(stripe_customer.id, email=f"{organization.slug}@example.com")
     sandbox["customers"].append(stripe_customer.id)
@@ -184,6 +184,48 @@ class TestAPriceStripeNeverMade:
 
         assert item.plan_price.stripe_price_id.startswith("price_")
         assert invoice_total(item.subscription.subscription_id) == 2_500
+
+
+class TestACardPaymentThatFails:
+    """A declined card and one its bank must verify are both refused, and
+    Stripe keeps nothing: no subscription, invoice or line to reconcile."""
+
+    @pytest.mark.parametrize(
+        "token", ["tok_chargeCustomerFail", "tok_authenticationRequired"]
+    )
+    def test_a_new_subscription_is_never_made(
+        self, organization_factory, plan_factory, sandbox, token
+    ):
+        organization = organization_factory()
+        customer = with_card(organization, sandbox, token=token)
+        plan = paid_plan(plan_factory, sandbox)
+
+        with pytest.raises(stripe.CardError):
+            start(organization, plan, sandbox)
+
+        assert not organization.subscription_items.filter(plan=plan).exists()
+        customer_id = customer.stripe_customer.id
+        assert not stripe.Subscription.list(customer=customer_id, status="all").data
+
+    @pytest.mark.parametrize(
+        "token", ["tok_chargeCustomerFail", "tok_authenticationRequired"]
+    )
+    def test_an_added_line_leaves_the_subscription_as_it_was(
+        self, organization_factory, plan_factory, sandbox, token
+    ):
+        organization = organization_factory()
+        customer = with_card(organization, sandbox)
+        first = start(organization, paid_plan(plan_factory, sandbox), sandbox)
+        customer.save_card(token)
+        second_plan = paid_plan(plan_factory, sandbox, price=40)
+
+        with pytest.raises(stripe.CardError):
+            start(organization, second_plan, sandbox)
+
+        assert not organization.subscription_items.filter(plan=second_plan).exists()
+        live = stripe.Subscription.retrieve(first.subscription.subscription_id)
+        assert live["status"] == "active"
+        assert stripe_prices(live["id"]) == {first.stripe_price_id}
 
 
 class TestAddingASecondPlan:

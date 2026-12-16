@@ -149,8 +149,6 @@ class StripeModernSubscriptionService(SubscriptionService):
     ):
         # `billing` was renamed to `collection_method` in API version 2019-10-17
         # subscriptions no longer auto-expand as of API version 2020-08-27
-        # latest_invoice.confirmation_secret replaces latest_invoice.payment_intent
-        # for SCA/3DS detection as of API version 2025-03-31.basil
         params = {
             "customer": stripe_customer.id,
             "items": items,
@@ -158,7 +156,10 @@ class StripeModernSubscriptionService(SubscriptionService):
             "metadata": metadata,
             "days_until_due": days_until_due,
             "cancel_at_period_end": cancel_at_period_end,
-            "expand": ["latest_invoice.confirmation_secret"],
+            # A declined card, or one its bank must verify, raises CardError
+            # and leaves nothing on Stripe, rather than an incomplete
+            # subscription for Squarelet to finish or clean up.
+            "payment_behavior": "error_if_incomplete",
         }
         if anchor_day is not None:
             params["billing_cycle_anchor_config"] = {

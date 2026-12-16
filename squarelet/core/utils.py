@@ -245,6 +245,12 @@ def format_stripe_error(error):
     if isinstance(error, stripe.CardError):
         # Stripe's user_message is already user-friendly for card errors
         user_message = str(error)
+        # Except this one, which tells a developer how to retry the request.
+        if error.code == "subscription_payment_intent_requires_action":
+            user_message = (
+                "Your bank asked to verify this payment, which we can't do here. "
+                "Please try a different card, or contact info@muckrock.com."
+            )
         logger.error("Stripe CardError: %s", error, exc_info=sys.exc_info())
         return user_message
 

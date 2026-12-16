@@ -233,6 +233,23 @@ class TestFormatStripeError:
 
         assert "declined" in user_message.lower()
 
+    def test_a_card_its_bank_must_verify_is_explained_not_quoted(self):
+        """Stripe's message for this one is written for developers."""
+        error = stripe.CardError(
+            message=(
+                "Payment for this subscription requires additional user action, "
+                "but the requested payment behavior doesn't save the invoice or "
+                "PaymentIntent. Retry the request with "
+                "`payment_behavior=allow_incomplete`."
+            ),
+            param=None,
+            code="subscription_payment_intent_requires_action",
+        )
+        user_message = format_stripe_error(error)
+
+        assert "payment_behavior" not in user_message
+        assert "verify" in user_message
+
     def test_card_error_insufficient_funds(self):
         """CardError with insufficient_funds code should show detailed user message"""
         error = stripe.CardError(

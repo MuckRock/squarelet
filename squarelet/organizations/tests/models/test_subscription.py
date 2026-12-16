@@ -424,6 +424,7 @@ class TestSubscription:
             metadata={"action": f"Subscription ({subscription.organization})"},
             days_until_due=None,
             proration_behavior="always_invoice",
+            payment_behavior="error_if_incomplete",
         )
 
     @pytest.mark.django_db()
