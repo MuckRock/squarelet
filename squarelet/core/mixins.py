@@ -2,6 +2,9 @@
 from django.conf import settings
 from django.urls import reverse
 
+# Third Party
+from rest_framework.authentication import SessionAuthentication
+
 
 class AvatarMixin:
     """Mixin for models with an avatar"""
@@ -24,3 +27,9 @@ class AdminLinkMixin:
                 args=(self.object.pk,),
             )
         return context
+
+
+class FrontEndAPIMixin:
+    """Restrict front-end API viewsets to session auth so OAuth tokens can't use them"""
+
+    authentication_classes = [SessionAuthentication]

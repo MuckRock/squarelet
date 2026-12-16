@@ -10,12 +10,13 @@ from rest_framework import viewsets
 from rest_framework.permissions import AllowAny
 
 # Squarelet
+from squarelet.core.mixins import FrontEndAPIMixin
 from squarelet.organizations.models.organization import Organization
 from squarelet.users.fe_api.serializers import UserSearchSerializer, UserSerializer
 from squarelet.users.models import User
 
 
-class UserViewSet(viewsets.ReadOnlyModelViewSet):
+class UserViewSet(FrontEndAPIMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = (AllowAny,)
     lookup_field = "id"
     swagger_schema = None

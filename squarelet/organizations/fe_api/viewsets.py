@@ -11,6 +11,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 # Squarelet
+from squarelet.core.mixins import FrontEndAPIMixin
 from squarelet.organizations.fe_api.permissions import (
     CanAcceptInvitation,
     CanCreateInvitation,
@@ -33,7 +34,7 @@ class OrganizationFilter(django_filters.FilterSet):
         fields = ["verified_journalist", "private", "individual"]
 
 
-class OrganizationViewSet(viewsets.ReadOnlyModelViewSet):
+class OrganizationViewSet(FrontEndAPIMixin, viewsets.ReadOnlyModelViewSet):
     def get_queryset(self):
         return (
             Organization.objects.get_viewable(self.request.user)
@@ -70,6 +71,7 @@ class OrganizationViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class InvitationViewSet(
+    FrontEndAPIMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     mixins.CreateModelMixin,
