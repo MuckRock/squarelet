@@ -438,21 +438,26 @@ def _update_org(org, odoo_id, vals, dry_run):
     diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
 
 
+def _find_org_id(slug):
+    """Odoo partner id for an org slug, or None if it isn't in Odoo."""
+    results = odoo_search(
+        "res.partner", [["x_studio_slug", "=", slug], ["is_company", "=", True]], ["id"]
+    )
+    if results:
+        return results[0]["id"]
+    return None
+
+
 def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
     """Find or create the org's Odoo partner, updating it if changed; returns its id."""
     if org.slug in SKIP_SLUGS:
         logger.info("Skipping org: %s (%s)", org.name, org.slug)
         return None
 
-    results = odoo_search(
-        "res.partner",
-        [["x_studio_slug", "=", org.slug], ["is_company", "=", True]],
-        ["id"],
-    )
+    odoo_id = _find_org_id(org.slug)
     vals = _build_org_vals(org, sunlight_status, member_tag_ids)
 
-    if results:
-        odoo_id = results[0]["id"]
+    if odoo_id is not None:
         _update_org(org, odoo_id, vals, dry_run)
         return odoo_id
     if dry_run:
@@ -816,12 +821,7 @@ def _load_collaborative_data():
         for member in collab_org.members.all():
             member_slugs.add(member.slug)
 
-        res = odoo_search(
-            "res.partner",
-            [["x_studio_slug", "=", collab_org.slug], ["is_company", "=", True]],
-            ["id"],
-        )
-        odoo_id = res[0]["id"] if res else None
+        odoo_id = _find_org_id(collab_org.slug)
         line_specs = []
         if odoo_id is None:
             logger.warning(
