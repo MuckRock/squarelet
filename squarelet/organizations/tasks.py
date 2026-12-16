@@ -168,9 +168,8 @@ def _resolve_invoice_details(charge_data):
     if not invoice_id:
         return None, None, None, None, charge_data["description"]
 
-    invoice = invoice_service.retrieve(invoice_id)
     # Stripe objects refuse `.get()`, which absent invoice fields need.
-    invoice = invoice.to_dict() if hasattr(invoice, "to_dict") else invoice
+    invoice = invoice_service.retrieve(invoice_id).to_dict()
     try:
         invoice_line = invoice["lines"]["data"][0]
         price_details = invoice_line["pricing"]["price_details"]
