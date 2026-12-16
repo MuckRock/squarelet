@@ -51,11 +51,7 @@ _session = requests_retry_session()
 
 
 def _odoo_request(endpoint, payload):
-    """POST to an Odoo JSON-2 endpoint via the retry session.
-    Uses requests_retry_session which will retry on intermittent issues.
-    Returns parsed JSON on success, or raises on failures that are ongoing.
-    The exception propagates to handle, which catches it,
-    sets failed = True, and emails the failure report."""
+    """POST to an Odoo JSON-2 endpoint with retries; logs and re-raises on failure."""
     url = f"{settings.ODOO_URL}/json/2/{endpoint}"
     resp = None
     try:
@@ -81,8 +77,7 @@ def odoo_search(model, domain, fields, limit=1, offset=0):
 
 
 def odoo_search_all(model, domain, fields, page_size=_PAGE_SIZE):
-    """search_read every matching row, paging so nothing is capped.
-    Stops when a batch comes back smaller than page_size."""
+    """search_read every matching row, paging until a short batch."""
     results = []
     offset = 0
     while True:
@@ -125,9 +120,7 @@ def log_org_note(odoo_id, body, dry_run=False):
 
 
 def _parse_dt(value):
-    """ISO 8601 client-stats timestamp -> naive-UTC string Odoo accepts
-    ('YYYY-MM-DD HH:MM:SS'), or False when missing. Handles both the
-    '+/-HH:MM' offsets (MuckRock) and the 'Z' suffix (DocumentCloud)."""
+    """ISO 8601 timestamp (offset or Z) -> naive-UTC Odoo datetime string, or False."""
     if not value:
         return False
     dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -137,13 +130,11 @@ def _parse_dt(value):
 
 
 def _build_stats_vals(stats):
-    """Map the Accounts client-stats JSON to Odoo stat fields: last-activity
-    dates, totals, and recent-activity counts. The AI-credit and request
-    balance sub-objects are intentionally skipped, and days-since is computed
-    in Odoo, not synced."""
+    """Odoo stat fields from the Accounts client-stats JSON."""
     stats = stats or {}
     mr = stats.get("muckrock") or {}
     dc = stats.get("documentcloud") or {}
+    # AI-credit and request-balance sub-objects are skipped on purpose
     return {
         "x_studio_mr_last_login": _parse_dt(mr.get("last_login_at")),
         "x_studio_mr_last_request": _parse_dt(mr.get("last_request_at")),
@@ -268,8 +259,7 @@ def _item_spec(item):
 
 
 def _org_item_specs(org):
-    """Plan-line specs for every line on the org's own subscriptions
-    from the prefetch."""
+    """Plan-line specs for every line on the org's own subscriptions."""
     specs = []
     for subscription in org.subscriptions.all():
         for item in subscription.items.all():
@@ -334,8 +324,7 @@ def _write_plan_line(partner_id, label, spec, line, dry_run):
 
 
 def _sync_plan_lines(partner_id, label, specs, dry_run, managed_sources=None):
-    """Make a partner's plan lines match specs, touching only lines from managed_sources
-    (None manages all); returns tier names of removed lines."""
+    """Match a partner's lines from managed_sources to specs; returns removed names."""
     current = odoo_search_all(
         "x_plan_line",
         [["x_partner_id", "=", partner_id]],
@@ -579,8 +568,7 @@ def _flag_departed_member(member, org, dry_run):
 
 
 def _is_departed(member, current_emails):
-    """True if this Odoo member is no longer in the org
-    and is eligible for departure handling."""
+    """True if an Accounts-synced Odoo member is no longer in the org."""
     primary = (member.get("email") or "").lower()
     secondary = (member.get("x_studio_secondary_email") or "").lower()
     if not primary:
@@ -634,8 +622,7 @@ def _sync_individual(org, dry_run):
 
 
 def _sweep_lapsed_personal_lines(active_contact_ids, dry_run=False):
-    """Remove personal (unsourced) lines from contacts
-    whose individual subscription ended."""
+    """Remove personal lines from contacts whose own subscription ended."""
     stale = odoo_search_all(
         "x_plan_line",
         [
@@ -676,11 +663,7 @@ def _build_individual_queryset():
 
 
 def cancel_org(odoo_id, name, dry_run=False):
-    """Cancel a single Confirmed org, noting which plan lines it still carries.
-
-    This is a full-lapse audit note: such an org fell out of the sync set
-    entirely, so the per-org path never ran for it — this is the only place
-    the lapse is recorded. Lines are left in place, like the status sweep."""
+    """Mark a lapsed org Cancelled and note the plan lines it still carries."""
     if dry_run:
         logger.info("[DRY RUN] Would cancel lapsed org: %s (Odoo ID %s)", name, odoo_id)
     else:
@@ -735,9 +718,7 @@ class CollaborativeConfig:
 
 
 def remove_collaborative_tag(tagged, config, dry_run=False):
-    """Remove a collaborative tag and its sourced
-    plan lines from an org and its contacts.
-    """
+    """Remove a collaborative tag and its sourced lines from an org and contacts."""
     if dry_run:
         logger.info(
             "[DRY RUN] Would remove %s Member tag and its plan lines from: %s "
@@ -809,12 +790,7 @@ def _collaborative_renewals(odoo_id):
 
 
 def _load_collaborative_data():
-    """Load CollaborativeConfig for every collective-enabled org.
-    Which orgs are collaboratives comes from the DB (collective_enabled);
-    the Odoo tag id comes from settings.COLLABORATIVE_TAGS (slug -> tag id).
-    A collective-enabled org with no configured tag is skipped with a warning.
-    Inherited lines with no Accounts renewal date take the one on the
-    collaborative's own Odoo line, so it is set in one place."""
+    """CollaborativeConfig per tagged collaborative, with its inherited line specs."""
     collaborative_data = {}
     collab_orgs = Organization.objects.filter(
         collective_enabled=True,
@@ -858,6 +834,7 @@ def _load_collaborative_data():
                     continue
                 spec["x_source_id"] = odoo_id
                 spec["x_rate"] = False
+                # No Accounts date: use the collaborative's own Odoo line, set by staff
                 if spec["x_renews_on"] is False:
                     spec["x_renews_on"] = renews_by_tier.get(spec["tier_slug"], False)
                 line_specs.append(spec)
@@ -986,8 +963,7 @@ def _sync_org(org, collaborative_data, dry_run, remove_members):
 
 
 def _run_sync(dry_run, remove_members, slug):
-    """Run the full sync pass: load tiers, sync orgs + members, individuals, then
-    the lapsed-org, lapsed-personal-line and stale-tag sweeps."""
+    """Sync orgs, members and individuals, then run the lapsed and stale-tag sweeps."""
     if dry_run:
         logger.info("DRY RUN - no changes will be made")
     _load_tiers()
@@ -1021,9 +997,7 @@ def _run_sync(dry_run, remove_members, slug):
 
 
 def _send_sync_report(buffer, failed):
-    """Email the buffered sync log as an attachment, tagging the subject
-    OK/FAILED. Called from handle's finally so a report goes out on both
-    success and unhandled failure."""
+    """Email the sync log as an attachment, marked OK or FAILED."""
     today = date.today().isoformat()
     status = "FAILED" if failed else "OK"
     email = EmailMessage(
