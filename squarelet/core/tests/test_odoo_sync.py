@@ -1381,4 +1381,3 @@ class TestHandle:
             call_command("sync_odoo")
         assert len(mail.outbox) == 1
         assert "OK" in mail.outbox[0].subject
- 

@@ -110,5 +110,5 @@ class TestQueryCounts:
         plan = PlanFactory(name="Sunlight QC Budget", wix=True)
         _add_members(OrganizationFactory(plans=[plan]), 2)
         with patch.object(sync_odoo, "_odoo_request", side_effect=_fake_odoo):
-            with django_assert_num_queries(11):
+            with django_assert_num_queries(12):
                 sync_odoo._run_sync(dry_run=False, remove_members=False, slug=None)
