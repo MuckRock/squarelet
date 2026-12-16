@@ -908,6 +908,16 @@ class Subscription(Cancellable, models.Model):
         """Does any of this subscription's invoices still need paying?"""
         return self.invoices.exclude(status__in=["paid", "void"]).exists()
 
+    @property
+    def offers_extension(self):
+        """Can this plan be extended?"""
+        return (
+            self.kind == "one_off"
+            and not self.extended
+            and self.stripe_status == "active"
+            and not self.awaiting_payment
+        )
+
     def check_extendable(self):
         """Raise SubscriptionError saying why this can't be extended now.
 
