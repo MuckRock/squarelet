@@ -15,7 +15,6 @@ import requests
 from squarelet.core.utils import requests_retry_session
 from squarelet.organizations.models.organization import Organization
 from squarelet.organizations.models.payment import Plan
-from squarelet.organizations.plan_mapping import LEGACY_PLAN_MAP
 
 # pylint: disable=too-many-lines
 
@@ -204,49 +203,18 @@ def _resolve_tier_id(tier_slug, fallback_name):
     return tier_id
 
 
-def _tier_for(plan, is_billing):
-    """(tier slug, interval, rate) for a legacy line with no PlanPrice yet."""
-    target = LEGACY_PLAN_MAP.get((plan.slug, is_billing))
-    if target is not None:
-        return target[0], target[1], target[2]
-    slug = plan.slug
-    if plan.free:
-        rate = "comped"
-    elif "nonprofit" in slug:
-        rate = "nonprofit"
-    else:
-        rate = "standard"
-    tier_slug = slug.replace("sunlight-nonprofit-", "sunlight-")
-    if tier_slug.endswith("-annual"):
-        tier_slug = tier_slug[: -len("-annual")]
-    interval = "annual" if plan.annual else "monthly"
-    return tier_slug, interval, rate
-
-
 def _item_spec(item):
     """Desired plan-line fields for one SubscriptionItem, with no source."""
     subscription = item.subscription
-    if item.plan_price_id:
-        price = item.plan_price
-        tier_slug = price.plan.slug
-        tier_name = price.plan.name
-        interval = price.interval
-        rate = price.label
-        code = price.code
-    else:
-        tier_slug, interval, rate = _tier_for(
-            item.plan, bool(subscription.subscription_id)
-        )
-        tier_name = item.plan.name.split(" (")[0]
-        code = ""
+    price = item.plan_price
     renews_on = item.ends_on or subscription.next_date
     return {
-        "tier_slug": tier_slug,
-        "tier_name": tier_name,
+        "tier_slug": price.plan.slug,
+        "tier_name": price.plan.name,
         "x_source_id": False,
-        "x_interval": interval,
-        "x_rate": rate,
-        "x_code": code,
+        "x_interval": price.interval,
+        "x_rate": price.label,
+        "x_code": price.code,
         "x_renews_on": renews_on.isoformat() if renews_on else False,
         # One-off subscriptions are flagged cancelled at purchase
         # only renewing ones can be cancelling
