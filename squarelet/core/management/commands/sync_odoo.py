@@ -494,45 +494,40 @@ def _find_member(user):
 
 
 def _member_vals(user, odoo_org_id, matched_via_secondary):
-    """Build the base res.partner vals for a member contact."""
+    """res.partner vals for a user's contact, linked to the org only if one is given."""
     vals = {
         "name": user.name,
         "email": user.email,
-        "parent_id": odoo_org_id,
         "is_company": False,
         "company_type": "person",
         "x_studio_muckrock_accounts": True,
         "x_studio_muckrock_accounts_id": user.id,
         "x_studio_muckrock_accounts_uuid": str(user.uuid),
     }
+    if odoo_org_id is not None:
+        vals["parent_id"] = odoo_org_id  # individuals keep whatever org link they have
     if matched_via_secondary:
         del vals["email"]
     vals.update(_build_stats_vals(user.client_stats))
     return vals
 
 
-def sync_member(user, org_name, odoo_org_id, dry_run=False):
-    """Create or update a member contact
-    returns its Odoo id, or None in dry-run create.
-    """
+def _sync_contact(user, odoo_org_id, label, dry_run):
+    """Create or update a user's contact; returns its id (None on dry-run create)."""
     odoo_id, matched_via_secondary = _find_member(user)
     vals = _member_vals(user, odoo_org_id, matched_via_secondary)
-
     if odoo_id is None:
         if dry_run:
-            logger.info(
-                "[DRY RUN] Would create member: %s under org: %s", user.email, org_name
-            )
+            logger.info("[DRY RUN] Would create %s", label)
             return None
         odoo_id = odoo_create("res.partner", vals)
-        logger.info("Created member: %s (%s)", user.email, org_name)
+        logger.info("Created %s", label)
         return odoo_id
-
-    _update_member(user, org_name, odoo_id, vals, dry_run)
+    _update_member(user, odoo_id, vals, label, dry_run)
     return odoo_id
 
 
-def _update_member(user, org_name, odoo_id, vals, dry_run):
+def _update_member(user, odoo_id, vals, label, dry_run):
     """Diff an existing member against desired vals and write if changed."""
     current = _read_record("res.partner", odoo_id, list(vals))
     if "parent_id" in vals and current["parent_id"]:
@@ -544,7 +539,6 @@ def _update_member(user, org_name, odoo_id, vals, dry_run):
                 vals["parent_id"],
             )
         del vals["parent_id"]  # never move a contact that already has an org
-    label = f"member: {user.email} ({org_name})"
     diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
 
 
@@ -630,28 +624,12 @@ def remove_departed_members(
 
 
 def _sync_individual(org, dry_run):
-    """Sync an individual subscriber's own plan lines onto their contact"""
+    """Sync a solo subscriber's contact and only their personal (unsourced) lines."""
     user = org.user
-    specs = _org_item_specs(org)
-    odoo_id, matched_via_secondary = _find_member(user)
-    vals = _member_vals(user, None, matched_via_secondary)
-    del vals["parent_id"]  # leave any org link the contact already has alone
-
-    if odoo_id is None:
-        if dry_run:
-            tiers = []
-            for spec in specs:
-                tiers.append(spec["tier_slug"])
-            logger.info(
-                "[DRY RUN] Would create individual: %s (plans: %s)", user.email, tiers
-            )
-            return None
-        odoo_id = odoo_create("res.partner", vals)
-        logger.info("Created individual: %s", user.email)
-    else:
-        _update_member(user, "individual", odoo_id, vals, dry_run)
-
-    _sync_plan_lines(odoo_id, user.email, specs, dry_run, managed_sources={False})
+    odoo_id = _sync_contact(user, None, f"individual: {user.email}", dry_run)
+    if odoo_id is not None:
+        specs = _org_item_specs(org)
+        _sync_plan_lines(odoo_id, user.email, specs, dry_run, managed_sources={False})
     return odoo_id
 
 
@@ -929,18 +907,22 @@ def _collaborative_context(org, collaborative_data):
     return inherited_lines, tag_ids, odoo_ids, labels
 
 
+def sync_member(user, org, odoo_org_id, member_lines, member_sources, *, dry_run):
+    """Sync an org member's contact and only the plan lines inherited from the org."""
+    label = f"member: {user.email} ({org.name})"
+    member_id = _sync_contact(user, odoo_org_id, label, dry_run)
+    if member_id is not None:
+        _sync_plan_lines(
+            member_id, user.email, member_lines, dry_run, managed_sources=member_sources
+        )
+
+
 def _sync_members(org, odoo_org_id, member_lines, member_sources, dry_run):
-    """Sync each of the org's users and the plan lines they carry from it."""
+    """Run sync_member for every user in the org."""
     for user in org.users.all():
-        member_id = sync_member(user, org.name, odoo_org_id, dry_run=dry_run)
-        if member_id is not None:
-            _sync_plan_lines(
-                member_id,
-                user.email,
-                member_lines,
-                dry_run,
-                managed_sources=member_sources,
-            )
+        sync_member(
+            user, org, odoo_org_id, member_lines, member_sources, dry_run=dry_run
+        )
 
 
 def _member_plan(desired_lines, odoo_org_id, collab_odoo_ids):
