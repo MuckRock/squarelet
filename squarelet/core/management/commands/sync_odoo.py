@@ -95,7 +95,8 @@ def odoo_search_all(model, domain, fields, page_size=_PAGE_SIZE):
 
 
 def odoo_create(model, vals):
-    return _odoo_request(f"{model}/create", {"vals_list": [vals]})
+    """Create one record and return its id."""
+    return _odoo_request(f"{model}/create", {"vals_list": [vals]})[0]
 
 
 def odoo_write(model, ids, vals):
@@ -208,14 +209,11 @@ def _resolve_tier_id(tier_slug, fallback_name):
         return _TIER_ID_CACHE[tier_slug]
     plan = Plan.objects.filter(slug=tier_slug).first()
     name = plan.name if plan else fallback_name
-    result = odoo_create("x_plan_tier", {"x_name": name, "x_slug": tier_slug})
-    if not result:
-        logger.error("Failed to create Odoo tier: %s", tier_slug)
-        return None
-    _TIER_ID_CACHE[tier_slug] = result[0]
-    _TIER_SLUG_BY_ID[result[0]] = tier_slug
+    tier_id = odoo_create("x_plan_tier", {"x_name": name, "x_slug": tier_slug})
+    _TIER_ID_CACHE[tier_slug] = tier_id
+    _TIER_SLUG_BY_ID[tier_id] = tier_slug
     logger.info("Created Odoo tier: %s (%s)", name, tier_slug)
-    return result[0]
+    return tier_id
 
 
 def _tier_for(plan, is_billing):
@@ -314,11 +312,8 @@ def _write_plan_line(partner_id, label, spec, line, dry_run):
                 vals,
             )
             return
-        tier_id = _resolve_tier_id(spec["tier_slug"], spec["tier_name"])
-        if tier_id is None:
-            return
         vals["x_partner_id"] = partner_id
-        vals["x_tier_id"] = tier_id
+        vals["x_tier_id"] = _resolve_tier_id(spec["tier_slug"], spec["tier_name"])
         vals["x_source_id"] = spec["x_source_id"]
         odoo_create("x_plan_line", vals)
         logger.info("Added plan line %s for %s", spec["tier_slug"], label)
@@ -474,12 +469,9 @@ def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
     if dry_run:
         logger.info("[DRY RUN] Would create org: %s (slug=%s)", org.name, org.slug)
         return None
-    result = odoo_create("res.partner", vals)
-    if not result:
-        logger.error("Failed to create org in Odoo: %s", org.name)
-        return None
+    odoo_id = odoo_create("res.partner", vals)
     logger.info("Created org: %s", org.name)
-    return result[0]
+    return odoo_id
 
 
 # --- Members ----------------------------------------------------------------
@@ -570,9 +562,9 @@ def sync_member(user, org_name, odoo_org_id, dry_run=False):
                 "[DRY RUN] Would create member: %s under org: %s", user.email, org_name
             )
             return None
-        result = odoo_create("res.partner", vals)
+        odoo_id = odoo_create("res.partner", vals)
         logger.info("Created member: %s (%s)", user.email, org_name)
-        return result[0] if result else None
+        return odoo_id
 
     _update_member(user, org_name, odoo_id, vals, dry_run)
     return odoo_id
@@ -692,11 +684,7 @@ def _sync_individual(org, dry_run):
                 "[DRY RUN] Would create individual: %s (plans: %s)", user.email, tiers
             )
             return None
-        result = odoo_create("res.partner", vals)
-        if not result:
-            logger.error("Failed to create individual in Odoo: %s", user.email)
-            return None
-        odoo_id = result[0]
+        odoo_id = odoo_create("res.partner", vals)
         logger.info("Created individual: %s", user.email)
     else:
         _update_member(user, "individual", odoo_id, vals, dry_run)
