@@ -1,13 +1,19 @@
 # Django
 from django.urls import reverse
+from django.utils import timezone
+
+# Standard Library
+from datetime import timedelta
 
 # Third Party
 import pytest
+from oidc_provider.models import Token
 from rest_framework import status
 from rest_framework.test import APIClient
 
 # Squarelet
-from squarelet.organizations.models import Membership, Organization
+from squarelet.oidc.tests.factories import ClientFactory
+from squarelet.organizations.models import Invitation, Membership, Organization
 from squarelet.organizations.tests.factories import OrganizationFactory
 from squarelet.users.models import User
 
@@ -324,3 +330,56 @@ def test_create_invitation_with_user_id_resolves_email(
     assert response.status_code == status.HTTP_201_CREATED
     assert response.data["email"] == "invitee@example.com"
     assert response.data["user"] == invitee.pk
+
+
+@pytest.mark.django_db
+def test_create_invitation_rejects_oauth_token(
+    api_client, user_factory, organization_factory, mocker
+):
+    """An org admin's OAuth bearer token must not be able to create invitations"""
+    org = organization_factory()
+    admin = user_factory(email_verified=True)
+    org.memberships.create(user=admin, admin=True)
+    Token.objects.create(
+        user=admin,
+        client=ClientFactory(),
+        access_token="third-party-access-token",
+        refresh_token="third-party-refresh-token",
+        expires_at=timezone.now() + timedelta(hours=1),
+        _scope="openid email",
+        _id_token="",
+    )
+    mock_send = mocker.patch("squarelet.organizations.models.Invitation.send")
+
+    api_client.credentials(HTTP_AUTHORIZATION="Bearer third-party-access-token")
+    url = reverse("fe_api:fe-invitations-list")
+    response = api_client.post(
+        url,
+        data={"email": "invitee@example.com", "organization": org.pk, "request": False},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert not Invitation.objects.filter(email="invitee@example.com").exists()
+    mock_send.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_create_invitation_allows_session_auth(
+    api_client, user_factory, organization_factory, mocker
+):
+    """An org admin logged in with a session can still create invitations"""
+    org = organization_factory()
+    admin = user_factory(email_verified=True)
+    org.memberships.create(user=admin, admin=True)
+    mocker.patch("squarelet.organizations.models.Invitation.send")
+
+    api_client.force_login(admin)
+    url = reverse("fe_api:fe-invitations-list")
+    response = api_client.post(
+        url,
+        data={"email": "invitee@example.com", "organization": org.pk, "request": False},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED
