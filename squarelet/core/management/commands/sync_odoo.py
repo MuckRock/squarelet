@@ -39,22 +39,6 @@ _TIER_SLUG_BY_ID = {}
 
 LINE_FIELDS = ["x_interval", "x_rate", "x_code", "x_renews_on", "x_cancelling"]
 
-# Client-stats fields synced to Odoo
-STAT_INT_FIELDS = {
-    "x_studio_mr_total_requests",
-    "x_studio_mr_recent_requests",
-    "x_studio_dc_total_documents",
-    "x_studio_dc_recent_uploads",
-}
-STAT_DATETIME_FIELDS = {
-    "x_studio_mr_last_login",
-    "x_studio_mr_last_request",
-    "x_studio_dc_last_login",
-    "x_studio_dc_last_upload",
-    "x_studio_dc_last_ai_credit",
-}
-STAT_FIELDS = sorted(STAT_INT_FIELDS | STAT_DATETIME_FIELDS)
-
 
 def _headers():
     return {
@@ -90,11 +74,10 @@ def _odoo_request(endpoint, payload):
 
 
 def odoo_search(model, domain, fields, limit=1, offset=0):
-    result = _odoo_request(
+    return _odoo_request(
         f"{model}/search_read",
         {"domain": domain, "fields": fields, "limit": limit, "offset": offset},
     )
-    return result if result is not None else []
 
 
 def odoo_search_all(model, domain, fields, page_size=_PAGE_SIZE):
@@ -173,29 +156,43 @@ def _build_stats_vals(stats):
     }
 
 
-def _normalize_stat(field, value):
-    """Normalize a value read back from Odoo so it compares cleanly against
-    _build_stats_vals output (empty int -> 0, empty datetime -> False)."""
-    if field in STAT_INT_FIELDS:
-        return value or 0
-    return value or False
+def _read_record(model, odoo_id, fields):
+    """Read the given fields of one Odoo record."""
+    return odoo_search(model, [["id", "=", odoo_id]], fields)[0]
+
+
+def _changes(current, vals):
+    """Fields in vals that differ from current, treating all empty values as equal."""
+    changes = {}
+    for field, value in vals.items():
+        if not current[field] and not value:
+            continue  # Odoo returns False for every empty field type
+        if current[field] != value:
+            changes[field] = (current[field], value)
+    return changes
+
+
+def diff_and_write(model, odoo_id, current, vals, label, dry_run):
+    """Write vals to an Odoo record if any differ from current, logging the changes."""
+    changes = _changes(current, vals)
+    if not changes:
+        logger.info("No changes for %s", label)
+        return
+    if dry_run:
+        logger.info("[DRY RUN] Would update %s — changes: %s", label, changes)
+        return
+    odoo_write(model, [odoo_id], vals)
+    logger.info("Updated %s", label)
 
 
 # --- Plan lines -------------------------------------------------------------
 
 
-def _m2o_id(value):
-    """Odoo many2one value ([id, name], id, or False) -> id or False."""
-    if isinstance(value, (list, tuple)):
-        return value[0]
-    return value or False
-
-
-def _m2o_name(value):
-    """Odoo many2one value -> display name, or '' when absent."""
-    if isinstance(value, (list, tuple)):
-        return value[1]
-    return ""
+def _source_id(line):
+    """A plan line's source partner id, or False for its own (unsourced) lines."""
+    if line["x_source_id"]:
+        return line["x_source_id"][0]
+    return False
 
 
 def _load_tiers():
@@ -298,19 +295,7 @@ def _spec_key(spec):
 
 
 def _line_key(line):
-    return (
-        _TIER_SLUG_BY_ID.get(_m2o_id(line["x_tier_id"])),
-        _m2o_id(line["x_source_id"]),
-    )
-
-
-def _normalize_line_field(field, value):
-    """Normalize a plan-line value read from Odoo to compare against a spec."""
-    if field == "x_code":
-        return value or ""
-    if field == "x_cancelling":
-        return bool(value)
-    return value or False
+    return (_TIER_SLUG_BY_ID.get(line["x_tier_id"][0]), _source_id(line))
 
 
 def _write_plan_line(partner_id, label, spec, line, dry_run):
@@ -338,11 +323,7 @@ def _write_plan_line(partner_id, label, spec, line, dry_run):
         odoo_create("x_plan_line", vals)
         logger.info("Added plan line %s for %s", spec["tier_slug"], label)
         return
-    changes = {}
-    for field, value in vals.items():
-        current = _normalize_line_field(field, line.get(field))
-        if current != value:
-            changes[field] = (current, value)
+    changes = _changes(line, vals)
     if not changes:
         return
     if dry_run:
@@ -367,10 +348,7 @@ def _sync_plan_lines(partner_id, label, specs, dry_run, managed_sources=None):
     )
     current_by_key = {}
     for line in current:
-        if (
-            managed_sources is not None
-            and _m2o_id(line["x_source_id"]) not in managed_sources
-        ):
+        if managed_sources is not None and _source_id(line) not in managed_sources:
             continue  # owned by another pass, e.g. a personal plan or another org
         current_by_key[_line_key(line)] = line
     desired_by_key = {}
@@ -385,7 +363,7 @@ def _sync_plan_lines(partner_id, label, specs, dry_run, managed_sources=None):
     for key, line in current_by_key.items():
         if key not in desired_by_key:
             stale_ids.append(line["id"])
-            stale_names.append(_m2o_name(line["x_tier_id"]) or str(key[0]))
+            stale_names.append(line["x_tier_id"][1])
     if not stale_ids:
         return []
     if dry_run:
@@ -402,7 +380,7 @@ def _line_names(partner_id):
     for line in odoo_search_all(
         "x_plan_line", [["x_partner_id", "=", partner_id]], ["x_tier_id"]
     ):
-        names.append(_m2o_name(line["x_tier_id"]))
+        names.append(line["x_tier_id"][1])
     return names
 
 
@@ -460,83 +438,20 @@ def _sunlight_status(own_specs):
     return None
 
 
-def _reconcile_category_id(
-    current, current_normalized, vals_normalized, member_tag_ids
-):
-    """Fold the category_id (member-tag) field into the normalized dicts so the
-    diff only fires when a desired tag is actually missing in Odoo. Mutates
-    current_normalized / vals_normalized in place."""
-    if not member_tag_ids:
-        current_normalized.pop("category_id", None)
-        vals_normalized.pop("category_id", None)
-        return
-    current_tags = set(current.get("category_id") or [])
-    missing_tags = [t for t in member_tag_ids if t not in current_tags]
-    if missing_tags:
-        vals_normalized["category_id"] = f"add_tags:{missing_tags}"
-        current_normalized["category_id"] = f"missing_tags:{missing_tags}"
-    else:
-        current_normalized.pop("category_id", None)
-        vals_normalized.pop("category_id", None)
-
-
-def _diff_and_update_org(
-    org, odoo_id, vals, sunlight_status, member_tag_ids, dry_run
-):  # pylint:disable=too-many-positional-arguments
-    """Compare current Odoo state to desired vals and write if changed."""
-    current = odoo_search(
-        "res.partner",
-        [["id", "=", odoo_id]],
-        [
-            "name",
-            "x_studio_slug",
-            "x_studio_muckrock_accounts_id",
-            "x_studio_muckrock_accounts_uuid",
-            "x_studio_muckrock_accounts",
-            "city",
-            "website",
-            "x_studio_verified_journalist",
-            "x_studio_sunlight_status",
-            "is_company",
-            "company_type",
-            "x_studio_about",
-            "category_id",
-        ]
-        + STAT_FIELDS,
-    )[0]
-
-    current_normalized = {k: v for k, v in current.items() if k != "id"}
-    current_normalized["category_id"] = sorted(current.get("category_id") or [])
-    for f in STAT_FIELDS:
-        current_normalized[f] = _normalize_stat(f, current.get(f))
-    for k in current_normalized:
-        if current_normalized[k] is False and k in vals and vals[k] == "":
-            current_normalized[k] = ""
-
-    vals_normalized = {k: v for k, v in vals.items() if k != "category_id"}
-    if sunlight_status is None:
-        current_normalized.pop("x_studio_sunlight_status", None)
-
-    _reconcile_category_id(current, current_normalized, vals_normalized, member_tag_ids)
-
-    diffs = {
-        k: (current_normalized.get(k), vals_normalized[k])
-        for k in vals_normalized
-        if current_normalized.get(k) != vals_normalized[k]
-    }
-    if not diffs:
-        logger.info("No changes for org: %s", org.name)
-        return
-    if dry_run:
-        logger.info(
-            "[DRY RUN] Would update org: %s (Odoo ID %s) — changes: %s",
-            org.name,
-            odoo_id,
-            diffs,
-        )
-    else:
-        odoo_write("res.partner", [odoo_id], vals)
-        logger.info("Updated org: %s", org.name)
+def _update_org(org, odoo_id, vals, dry_run):
+    """Diff an existing org against desired vals and write if changed."""
+    current = _read_record("res.partner", odoo_id, list(vals))
+    if "category_id" in vals:
+        missing = []
+        for _, tag_id in vals["category_id"]:
+            if tag_id not in current["category_id"]:
+                missing.append((4, tag_id))
+        if missing:
+            vals["category_id"] = missing
+        else:
+            del vals["category_id"]  # every member tag is already set
+    label = f"org: {org.name} (Odoo ID {odoo_id})"
+    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
 
 
 def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
@@ -554,9 +469,7 @@ def get_or_create_org(org, sunlight_status, dry_run=False, member_tag_ids=None):
 
     if results:
         odoo_id = results[0]["id"]
-        _diff_and_update_org(
-            org, odoo_id, vals, sunlight_status, member_tag_ids, dry_run
-        )
+        _update_org(org, odoo_id, vals, dry_run)
         return odoo_id
     if dry_run:
         logger.info("[DRY RUN] Would create org: %s (slug=%s)", org.name, org.slug)
@@ -667,60 +580,18 @@ def sync_member(user, org_name, odoo_org_id, dry_run=False):
 
 def _update_member(user, org_name, odoo_id, vals, dry_run):
     """Diff an existing member against desired vals and write if changed."""
-    current = odoo_search(
-        "res.partner",
-        [["id", "=", odoo_id]],
-        [
-            "name",
-            "email",
-            "parent_id",
-            "is_company",
-            "company_type",
-            "x_studio_muckrock_accounts",
-            "x_studio_muckrock_accounts_id",
-            "x_studio_muckrock_accounts_uuid",
-        ]
-        + STAT_FIELDS,
-    )[0]
-    current_parent = current.get("parent_id")
-    normalized = {
-        "name": current["name"],
-        "email": current["email"],
-        "parent_id": current_parent[0] if current_parent else None,
-        "is_company": current["is_company"],
-        "company_type": current["company_type"],
-        "x_studio_muckrock_accounts": current["x_studio_muckrock_accounts"],
-        "x_studio_muckrock_accounts_id": current["x_studio_muckrock_accounts_id"],
-        "x_studio_muckrock_accounts_uuid": current["x_studio_muckrock_accounts_uuid"],
-    }
-    for f in STAT_FIELDS:
-        normalized[f] = _normalize_stat(f, current.get(f))
-    diffs = {k: (normalized[k], v) for k, v in vals.items() if normalized.get(k) != v}
-
-    if "parent_id" in diffs and normalized.get("parent_id") is not None:
-        logger.info(
-            "Note: %s already linked to parent ID %s, skipping reassignment to %s",
-            user.email,
-            normalized["parent_id"],
-            vals["parent_id"],
-        )
-        del diffs["parent_id"]
-        del vals["parent_id"]
-
-    if not diffs:
-        logger.info("No changes for member: %s (%s)", user.email, org_name)
-        return
-
-    if dry_run:
-        logger.info(
-            "[DRY RUN] Would update member: %s (%s) — changes: %s",
-            user.email,
-            org_name,
-            diffs,
-        )
-    else:
-        odoo_write("res.partner", [odoo_id], vals)
-        logger.info("Updated member: %s (%s)", user.email, org_name)
+    current = _read_record("res.partner", odoo_id, list(vals))
+    if "parent_id" in vals and current["parent_id"]:
+        if current["parent_id"][0] != vals["parent_id"]:
+            logger.info(
+                "Note: %s already linked to parent ID %s, skipping reassignment to %s",
+                user.email,
+                current["parent_id"][0],
+                vals["parent_id"],
+            )
+        del vals["parent_id"]  # never move a contact that already has an org
+    label = f"member: {user.email} ({org_name})"
+    diff_and_write("res.partner", odoo_id, current, vals, label, dry_run)
 
 
 def _unlink_departed_member(member, org, member_line_keys, dry_run):
@@ -854,8 +725,8 @@ def _sweep_lapsed_personal_lines(active_contact_ids, dry_run=False):
         logger.info(
             "%sRemoving lapsed personal plan line %s from %s",
             "[DRY RUN] " if dry_run else "",
-            _m2o_name(line["x_tier_id"]),
-            _m2o_name(line["x_partner_id"]),
+            line["x_tier_id"][1],
+            line["x_partner_id"][1],
         )
     if not dry_run:
         odoo_unlink("x_plan_line", ids)
@@ -962,8 +833,8 @@ def remove_collaborative_tag(tagged, config, dry_run=False):
         sourced_ids = []
         for line in sourced:
             sourced_ids.append(line["id"])
-            if _m2o_id(line["x_partner_id"]) == tagged["id"]:
-                removed_names.append(_m2o_name(line["x_tier_id"]))
+            if line["x_partner_id"][0] == tagged["id"]:
+                removed_names.append(line["x_tier_id"][1])
         if sourced_ids:
             odoo_unlink("x_plan_line", sourced_ids)
     logger.info("Removed %s Member tag from: %s", config.slug, tagged["name"])
@@ -1003,7 +874,7 @@ def _collaborative_renewals(odoo_id):
         ["x_tier_id", "x_renews_on"],
     )
     for line in own_lines:
-        tier_slug = _TIER_SLUG_BY_ID.get(_m2o_id(line["x_tier_id"]))
+        tier_slug = _TIER_SLUG_BY_ID.get(line["x_tier_id"][0])
         if tier_slug and line["x_renews_on"]:
             renews_by_tier[tier_slug] = line["x_renews_on"]
     return renews_by_tier
