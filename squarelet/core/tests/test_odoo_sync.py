@@ -74,6 +74,19 @@ def _odoo_line(line_id, tier_id=ESSENTIAL_ID, source=False, **overrides):
     return line
 
 
+def _odoo_member(**overrides):
+    """A contact as remove_departed_members' search_read returns it."""
+    member = {
+        "id": 8,
+        "email": "a@b.com",
+        "x_studio_muckrock_accounts": True,
+        "x_studio_org_departed_date": False,
+        "x_studio_secondary_email": False,
+    }
+    member.update(overrides)
+    return member
+
+
 def _mock_plan(slug, free=False, annual=False, wix=False, name=None):
     """A Mock Plan; name is set after init since Mock(name=...) names the mock."""
     plan = Mock(slug=slug, free=free, annual=annual, wix=wix)
@@ -134,7 +147,7 @@ class TestOdooRequest:
 
 
 class TestOdooSearch:
-    """odoo_search passes limit/offset through and coerces None to []."""
+    """odoo_search passes limit/offset through to search_read."""
 
     def test_passes_offset_through(self):
         """A supplied offset is included in the search_read payload."""
@@ -150,11 +163,6 @@ class TestOdooSearch:
         with patch.object(sync_odoo, "_odoo_request", return_value=[{"id": 1}]) as req:
             sync_odoo.odoo_search("res.partner", [], ["id"])
         assert req.call_args.args[1]["offset"] == 0
-
-    def test_returns_empty_list_when_request_returns_none(self):
-        """A None response body is coerced to an empty list."""
-        with patch.object(sync_odoo, "_odoo_request", return_value=None):
-            assert sync_odoo.odoo_search("res.partner", [], ["id"]) == []
 
 
 class TestOdooSearchAll:
@@ -209,11 +217,11 @@ class TestOdooSearchAll:
 class TestOdooCreateWriteUnlink:
     """odoo_create, odoo_write and odoo_unlink shape their payloads correctly."""
 
-    def test_create_wraps_vals_in_vals_list(self):
-        """A single vals dict is wrapped in the vals_list the API expects."""
+    def test_create_wraps_vals_and_returns_id(self):
+        """A single vals dict is wrapped in vals_list and the new id returned."""
         with patch.object(sync_odoo, "_odoo_request", return_value=[7]) as req:
             result = sync_odoo.odoo_create("x_plan_tier", {"x_name": "Pro"})
-        assert result == [7]
+        assert result == 7
         req.assert_called_once_with(
             "x_plan_tier/create", {"vals_list": [{"x_name": "Pro"}]}
         )
@@ -233,23 +241,75 @@ class TestOdooCreateWriteUnlink:
         req.assert_called_once_with("x_plan_line/unlink", {"ids": [4, 5]})
 
 
-class TestM2o:
-    """_m2o_id and _m2o_name read Odoo many2one values in any shape."""
+class TestSourceId:
+    """_source_id reads a plan line's optional source."""
 
-    def test_pair(self):
-        """An [id, name] pair yields its id and name."""
-        assert sync_odoo._m2o_id([3, "RNN"]) == 3
-        assert sync_odoo._m2o_name([3, "RNN"]) == "RNN"
+    def test_sourced_line(self):
+        """A sourced line yields the source partner id."""
+        assert sync_odoo._source_id(_odoo_line(1, source=[230, "RNN"])) == 230
 
-    def test_bare_id(self):
-        """A bare id yields itself and no name."""
-        assert sync_odoo._m2o_id(3) == 3
-        assert sync_odoo._m2o_name(3) == ""
+    def test_unsourced_line(self):
+        """An unsourced line yields False."""
+        assert sync_odoo._source_id(_odoo_line(1)) is False
 
-    def test_empty(self):
-        """False yields False and no name."""
-        assert sync_odoo._m2o_id(False) is False
-        assert sync_odoo._m2o_name(False) == ""
+
+class TestReadRecord:
+    """_read_record reads one record by id."""
+
+    def test_reads_by_id(self):
+        """The record is searched by id with the given fields."""
+        with patch.object(sync_odoo, "odoo_search", return_value=[{"id": 3}]) as s:
+            assert sync_odoo._read_record("res.partner", 3, ["name"]) == {"id": 3}
+        s.assert_called_once_with("res.partner", [["id", "=", 3]], ["name"])
+
+
+class TestChanges:
+    """_changes diffs desired vals against an Odoo row."""
+
+    def test_empty_values_are_equal(self):
+        """False, 0, '' and None all count as the same empty value."""
+        current = {"a": False, "b": False, "c": 0, "d": False}
+        assert not sync_odoo._changes(current, {"a": "", "b": 0, "c": False, "d": None})
+
+    def test_reports_changed_fields(self):
+        """A differing field is reported as (current, desired)."""
+        current = {"city": "Boston", "name": "Acme"}
+        changes = sync_odoo._changes(current, {"city": "Cambridge", "name": "Acme"})
+        assert changes == {"city": ("Boston", "Cambridge")}
+
+    def test_clearing_a_value_is_a_change(self):
+        """Desired empty against a current value is still a change."""
+        assert sync_odoo._changes({"city": "Boston"}, {"city": ""}) == {
+            "city": ("Boston", "")
+        }
+
+
+class TestDiffAndWrite:
+    """diff_and_write writes only when something differs and not in dry-run."""
+
+    def test_writes_on_change(self):
+        """A difference writes the full vals."""
+        with patch.object(sync_odoo, "odoo_write") as write:
+            sync_odoo.diff_and_write(
+                "res.partner", 3, {"city": "A"}, {"city": "B"}, "org: X", dry_run=False
+            )
+        write.assert_called_once_with("res.partner", [3], {"city": "B"})
+
+    def test_no_write_when_unchanged(self):
+        """Matching vals write nothing."""
+        with patch.object(sync_odoo, "odoo_write") as write:
+            sync_odoo.diff_and_write(
+                "res.partner", 3, {"city": "A"}, {"city": "A"}, "org: X", dry_run=False
+            )
+        write.assert_not_called()
+
+    def test_dry_run_no_write(self):
+        """Dry-run writes nothing even with a difference."""
+        with patch.object(sync_odoo, "odoo_write") as write:
+            sync_odoo.diff_and_write(
+                "res.partner", 3, {"city": "A"}, {"city": "B"}, "org: X", dry_run=True
+            )
+        write.assert_not_called()
 
 
 class TestLoadTiers:
@@ -280,7 +340,7 @@ class TestResolveTierId:
     def test_creates_with_accounts_plan_name(self):
         """A missing tier is created named after the matching Accounts plan."""
         PlanFactory(name="Organization", slug="organization")
-        with patch.object(sync_odoo, "odoo_create", return_value=[77]) as create:
+        with patch.object(sync_odoo, "odoo_create", return_value=77) as create:
             assert sync_odoo._resolve_tier_id("organization", "fallback") == 77
         create.assert_called_once_with(
             "x_plan_tier", {"x_name": "Organization", "x_slug": "organization"}
@@ -289,15 +349,9 @@ class TestResolveTierId:
 
     def test_falls_back_to_given_name(self):
         """With no Accounts plan for the slug, the fallback name is used."""
-        with patch.object(sync_odoo, "odoo_create", return_value=[78]) as create:
+        with patch.object(sync_odoo, "odoo_create", return_value=78) as create:
             sync_odoo._resolve_tier_id("no-such-plan", "Fallback Name")
         assert create.call_args.args[1]["x_name"] == "Fallback Name"
-
-    def test_failed_create_returns_none(self):
-        """A create that returns nothing yields None and caches nothing."""
-        with patch.object(sync_odoo, "odoo_create", return_value=[]):
-            assert sync_odoo._resolve_tier_id("no-such-plan", "x") is None
-        assert "no-such-plan" not in sync_odoo._TIER_ID_CACHE
 
 
 class TestTierFor:
@@ -314,9 +368,9 @@ class TestTierFor:
 
     def test_unmapped_annual_slug_is_stripped(self):
         """An unmapped -annual slug lands on its base tier, annual interval."""
-        plan = _mock_plan("sunlight-basic-annual", annual=True)
+        plan = _mock_plan("sunlight-widget-annual", annual=True)
         assert sync_odoo._tier_for(plan, True) == (
-            "sunlight-basic",
+            "sunlight-widget",
             "annual",
             "standard",
         )
@@ -408,26 +462,6 @@ class TestItemSpec:
         """A one-off subscription is flagged cancelled at purchase, not cancelling."""
         spec = sync_odoo._item_spec(self._item(cancelled=True, kind="one_off"))
         assert spec["x_cancelling"] is False
-
-
-class TestMemberCopies:
-    """_member_copies sources the org's own lines from the org."""
-
-    def test_own_lines_sourced_from_org(self):
-        """An unsourced org line is copied with the org as its source."""
-        copies = sync_odoo._member_copies([_spec()], 55)
-        assert copies[0]["x_source_id"] == 55
-
-    def test_inherited_lines_keep_source(self):
-        """A line inherited from a collaborative keeps that source."""
-        copies = sync_odoo._member_copies([_spec(source=230)], 55)
-        assert copies[0]["x_source_id"] == 230
-
-    def test_originals_untouched(self):
-        """Copying never mutates the org's own specs."""
-        original = _spec()
-        sync_odoo._member_copies([original], 55)
-        assert original["x_source_id"] is False
 
 
 class TestKeys:
@@ -604,6 +638,22 @@ class TestMemberPlan:
         assert keys == {("sunlight-essential", 55), ("sunlight-enterprise", 230)}
         assert len(lines) == 2
 
+    def test_own_lines_sourced_from_org(self):
+        """An unsourced org line is copied with the org as its source."""
+        lines, _, _ = sync_odoo._member_plan([_spec()], 55, set())
+        assert lines[0]["x_source_id"] == 55
+
+    def test_inherited_lines_keep_source(self):
+        """A line inherited from a collaborative keeps that source."""
+        lines, _, _ = sync_odoo._member_plan([_spec(source=230)], 55, {230})
+        assert lines[0]["x_source_id"] == 230
+
+    def test_originals_untouched(self):
+        """Copying never mutates the org's own specs."""
+        original = _spec()
+        sync_odoo._member_plan([original], 55, set())
+        assert original["x_source_id"] is False
+
 
 class TestFindMember:
     """_find_member matches by account uuid, then primary email, then secondary."""
@@ -657,42 +707,78 @@ class TestMemberVals:
         vals = sync_odoo._member_vals(self._user(), 1, matched_via_secondary=True)
         assert "email" not in vals
 
+    def test_no_parent_without_org(self):
+        """Without an org the contact's existing parent is left alone."""
+        vals = sync_odoo._member_vals(self._user(), None, matched_via_secondary=False)
+        assert "parent_id" not in vals
+
     def test_has_no_plan_field(self):
         """Plans live on plan lines now, never on the contact itself."""
         vals = sync_odoo._member_vals(self._user(), 1, matched_via_secondary=False)
         assert "x_studio_plan_1" not in vals
 
 
-class TestSyncMember:
-    """sync_member creates or updates the contact and returns its id."""
+class TestSyncContact:
+    """_sync_contact creates or updates the contact and returns its id."""
 
     def _user(self):
         user = Mock(uuid="u-5", email="jane@b.com", id=5, client_stats={})
         user.name = "Jane"
         return user
 
-    def test_existing_member_returns_id(self):
+    def test_existing_contact_returns_id(self):
         """An existing contact is updated and its id returned."""
         with patch.object(
             sync_odoo, "_find_member", return_value=(8, False)
         ), patch.object(sync_odoo, "_update_member") as update:
-            assert sync_odoo.sync_member(self._user(), "Acme", 1) == 8
+            assert sync_odoo._sync_contact(self._user(), 1, "member: x", False) == 8
         update.assert_called_once()
 
-    def test_new_member_created(self):
+    def test_new_contact_created(self):
         """A new contact is created and the new id returned."""
         with patch.object(
             sync_odoo, "_find_member", return_value=(None, False)
-        ), patch.object(sync_odoo, "odoo_create", return_value=[42]):
-            assert sync_odoo.sync_member(self._user(), "Acme", 1) == 42
+        ), patch.object(sync_odoo, "odoo_create", return_value=42) as create:
+            assert sync_odoo._sync_contact(self._user(), 1, "member: x", False) == 42
+        assert create.call_args.args[1]["parent_id"] == 1
 
-    def test_dry_run_new_member_returns_none(self):
+    def test_dry_run_new_contact_returns_none(self):
         """In dry-run a new contact isn't created, so there is no id."""
         with patch.object(
             sync_odoo, "_find_member", return_value=(None, False)
         ), patch.object(sync_odoo, "odoo_create") as create:
-            assert sync_odoo.sync_member(self._user(), "Acme", 1, dry_run=True) is None
+            assert sync_odoo._sync_contact(self._user(), 1, "member: x", True) is None
         create.assert_not_called()
+
+
+class TestSyncMember:
+    """sync_member syncs the contact, then the lines it inherits from the org."""
+
+    def _org(self):
+        org = Mock()
+        org.name = "Acme"
+        return org
+
+    def test_syncs_contact_then_inherited_lines(self):
+        """The contact is labelled as a member and only org sources are managed."""
+        user = Mock(email="jane@b.com")
+        with patch.object(
+            sync_odoo, "_sync_contact", return_value=8
+        ) as contact, patch.object(sync_odoo, "_sync_plan_lines") as lines:
+            sync_odoo.sync_member(user, self._org(), 1, [_spec()], {1}, dry_run=False)
+        contact.assert_called_once_with(user, 1, "member: jane@b.com (Acme)", False)
+        lines.assert_called_once_with(
+            8, "jane@b.com", [_spec()], False, managed_sources={1}
+        )
+
+    def test_dry_run_new_member_skips_lines(self):
+        """A member not yet in Odoo has no lines to sync."""
+        user = Mock(email="jane@b.com")
+        with patch.object(sync_odoo, "_sync_contact", return_value=None), patch.object(
+            sync_odoo, "_sync_plan_lines"
+        ) as lines:
+            sync_odoo.sync_member(user, self._org(), 1, [_spec()], {1}, dry_run=True)
+        lines.assert_not_called()
 
 
 class TestUpdateMember:
@@ -731,7 +817,7 @@ class TestUpdateMember:
         with patch.object(
             sync_odoo, "odoo_search", return_value=[self._current()]
         ), patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._update_member(user, "Acme", 8, self._matching_vals(), False)
+            sync_odoo._update_member(user, 8, self._matching_vals(), "member: x", False)
         write.assert_not_called()
 
     def test_changed_field_triggers_write(self):
@@ -742,7 +828,7 @@ class TestUpdateMember:
         with patch.object(
             sync_odoo, "odoo_search", return_value=[self._current()]
         ), patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._update_member(user, "Acme", 8, vals, False)
+            sync_odoo._update_member(user, 8, vals, "member: x", False)
         assert write.call_args.args[2]["name"] == "Jane Doe"
 
     def test_does_not_reassign_existing_parent(self):
@@ -753,7 +839,7 @@ class TestUpdateMember:
         with patch.object(
             sync_odoo, "odoo_search", return_value=[self._current()]
         ), patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._update_member(user, "Acme", 8, vals, False)
+            sync_odoo._update_member(user, 8, vals, "member: x", False)
         write.assert_not_called()
 
     def test_dry_run_no_write(self):
@@ -764,7 +850,7 @@ class TestUpdateMember:
         with patch.object(
             sync_odoo, "odoo_search", return_value=[self._current()]
         ), patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._update_member(user, "Acme", 8, vals, True)
+            sync_odoo._update_member(user, 8, vals, "member: x", True)
         write.assert_not_called()
 
 
@@ -773,31 +859,25 @@ class TestIsDeparted:
 
     def test_false_without_primary_email(self):
         """A member with no primary email is never treated as departed."""
-        assert sync_odoo._is_departed({"email": ""}, set()) is False
+        assert sync_odoo._is_departed(_odoo_member(email=False), set()) is False
 
     def test_false_when_still_a_member(self):
         """A member whose primary email is in the roster is not departed."""
-        member = {"email": "a@b.com", "x_studio_muckrock_accounts": True}
-        assert sync_odoo._is_departed(member, {"a@b.com"}) is False
+        assert sync_odoo._is_departed(_odoo_member(), {"a@b.com"}) is False
 
     def test_false_when_secondary_still_a_member(self):
         """A member whose secondary email is in the roster is not departed."""
-        member = {
-            "email": "a@b.com",
-            "x_studio_secondary_email": "alt@b.com",
-            "x_studio_muckrock_accounts": True,
-        }
+        member = _odoo_member(x_studio_secondary_email="alt@b.com")
         assert sync_odoo._is_departed(member, {"alt@b.com"}) is False
 
     def test_false_when_never_on_accounts(self):
         """A member never synced from Accounts is skipped, not departed."""
-        member = {"email": "a@b.com", "x_studio_muckrock_accounts": False}
+        member = _odoo_member(x_studio_muckrock_accounts=False)
         assert sync_odoo._is_departed(member, set()) is False
 
     def test_true_when_departed(self):
         """An Odoo contact still on Accounts but absent from the roster is departed."""
-        member = {"email": "a@b.com", "x_studio_muckrock_accounts": True}
-        assert sync_odoo._is_departed(member, {"other@b.com"}) is True
+        assert sync_odoo._is_departed(_odoo_member(), {"other@b.com"}) is True
 
 
 class TestUnlinkDepartedMember:
@@ -810,7 +890,7 @@ class TestUnlinkDepartedMember:
 
     def test_clears_parent_and_removes_org_lines(self):
         """The parent is cleared and only the org's copied lines are removed."""
-        member = {"id": 8, "email": "a@b.com"}
+        member = _odoo_member()
         keys = {("sunlight-essential", 55)}
         with patch.object(sync_odoo, "odoo_write") as write, patch.object(
             sync_odoo, "_remove_member_lines", return_value=1
@@ -821,7 +901,7 @@ class TestUnlinkDepartedMember:
 
     def test_dry_run_no_write(self):
         """Dry-run neither unlinks nor removes lines."""
-        member = {"id": 8, "email": "a@b.com"}
+        member = _odoo_member()
         with patch.object(sync_odoo, "odoo_write") as write, patch.object(
             sync_odoo, "_remove_member_lines"
         ) as remove:
@@ -838,7 +918,7 @@ class TestFlagDepartedMember:
         org = Mock()
         org.name = "Acme"
         with patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._flag_departed_member({"id": 8, "email": "a@b.com"}, org, False)
+            sync_odoo._flag_departed_member(_odoo_member(), org, False)
         written = write.call_args.args[2]
         assert written["x_studio_org_departed_date"] == date.today().isoformat()
 
@@ -847,7 +927,7 @@ class TestFlagDepartedMember:
         org = Mock()
         org.name = "Acme"
         with patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._flag_departed_member({"id": 8, "email": "a@b.com"}, org, True)
+            sync_odoo._flag_departed_member(_odoo_member(), org, True)
         write.assert_not_called()
 
 
@@ -862,9 +942,7 @@ class TestRemoveDepartedMembers:
 
     def test_flags_when_not_removing(self):
         """With remove=False a departed member is flagged, not unlinked."""
-        members = [
-            {"id": 8, "email": "gone@b.com", "x_studio_org_departed_date": False}
-        ]
+        members = [_odoo_member(email="gone@b.com")]
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=members
         ), patch.object(sync_odoo, "_is_departed", return_value=True), patch.object(
@@ -878,7 +956,7 @@ class TestRemoveDepartedMembers:
 
     def test_unlinks_when_removing(self):
         """With remove=True a departed member is unlinked with the org's line keys."""
-        members = [{"id": 8, "email": "gone@b.com"}]
+        members = [_odoo_member(email="gone@b.com")]
         keys = {("sunlight-essential", 1)}
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=members
@@ -890,7 +968,7 @@ class TestRemoveDepartedMembers:
 
     def test_skips_non_departed(self):
         """A member still in the org triggers neither flag nor unlink."""
-        members = [{"id": 8, "email": "stay@b.com"}]
+        members = [_odoo_member(email="stay@b.com")]
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=members
         ), patch.object(sync_odoo, "_is_departed", return_value=False), patch.object(
@@ -901,52 +979,35 @@ class TestRemoveDepartedMembers:
 
 
 class TestSyncIndividual:
-    """_sync_individual writes an individual subscriber's own lines to their contact."""
+    """_sync_individual syncs a solo subscriber's contact and personal lines."""
 
     def _org(self):
         org = Mock()
         org.user = Mock(email="pro@b.com")
         return org
 
-    def _patches(self, found):
-        return (
-            patch.object(sync_odoo, "_org_item_specs", return_value=[_spec()]),
-            patch.object(sync_odoo, "_find_member", return_value=found),
-            patch.object(
-                sync_odoo, "_member_vals", return_value={"parent_id": None, "name": "P"}
-            ),
-        )
-
-    def test_existing_contact_gets_personal_lines(self):
-        """An existing contact is updated and only its unsourced lines are managed."""
-        specs, find, vals = self._patches((8, False))
-        with specs, find, vals, patch.object(
-            sync_odoo, "_update_member"
-        ) as update, patch.object(sync_odoo, "_sync_plan_lines") as lines:
-            assert sync_odoo._sync_individual(self._org(), dry_run=False) == 8
-        assert "parent_id" not in update.call_args.args[3]
+    def test_contact_gets_personal_lines(self):
+        """The contact has no org and only its unsourced lines are managed."""
+        org = self._org()
+        with patch.object(
+            sync_odoo, "_org_item_specs", return_value=[_spec()]
+        ), patch.object(
+            sync_odoo, "_sync_contact", return_value=8
+        ) as contact, patch.object(
+            sync_odoo, "_sync_plan_lines"
+        ) as lines:
+            assert sync_odoo._sync_individual(org, dry_run=False) == 8
+        contact.assert_called_once_with(org.user, None, "individual: pro@b.com", False)
         lines.assert_called_once_with(
             8, "pro@b.com", [_spec()], False, managed_sources={False}
         )
 
-    def test_new_contact_created_without_parent(self):
-        """A new individual contact is created with no parent org."""
-        specs, find, vals = self._patches((None, False))
-        with specs, find, vals, patch.object(
-            sync_odoo, "odoo_create", return_value=[42]
-        ) as create, patch.object(sync_odoo, "_sync_plan_lines") as lines:
-            assert sync_odoo._sync_individual(self._org(), dry_run=False) == 42
-        assert "parent_id" not in create.call_args.args[1]
-        assert lines.call_args.args[0] == 42
-
     def test_dry_run_new_contact_skips_lines(self):
         """In dry-run a new individual isn't created and has no lines to sync."""
-        specs, find, vals = self._patches((None, False))
-        with specs, find, vals, patch.object(
-            sync_odoo, "odoo_create"
-        ) as create, patch.object(sync_odoo, "_sync_plan_lines") as lines:
+        with patch.object(sync_odoo, "_sync_contact", return_value=None), patch.object(
+            sync_odoo, "_sync_plan_lines"
+        ) as lines:
             assert sync_odoo._sync_individual(self._org(), dry_run=True) is None
-        create.assert_not_called()
         lines.assert_not_called()
 
 
@@ -1115,8 +1176,8 @@ class TestBuildOrgVals:
 
 
 @pytest.mark.django_db
-class TestDiffAndUpdateOrg:
-    """_diff_and_update_org writes only when the desired vals differ."""
+class TestUpdateOrg:
+    """_update_org writes only when the desired vals differ."""
 
     def _current_from_org(self, org, **overrides):
         """A fake Odoo row matching the org's vals, as a no-diff baseline."""
@@ -1127,56 +1188,78 @@ class TestDiffAndUpdateOrg:
             "x_studio_muckrock_accounts_id": org.id,
             "x_studio_muckrock_accounts_uuid": str(org.uuid),
             "x_studio_muckrock_accounts": True,
-            "city": org.city or "",
-            "website": ", ".join(org.urls.values_list("url", flat=True)),
+            "city": org.city or False,
+            "website": ", ".join(org.urls.values_list("url", flat=True)) or False,
             "x_studio_verified_journalist": org.verified_journalist,
             "x_studio_sunlight_status": "Confirmed",
             "is_company": True,
             "company_type": "company",
-            "x_studio_about": org.about or "",
+            "x_studio_about": org.about or False,
             "category_id": [],
         }
+        base.update(sync_odoo._build_stats_vals(org.client_stats))
         base.update(overrides)
         return base
 
-    def _diff(self, org, current, status="Confirmed", tags=None, dry_run=False):
+    def _update(self, org, current, status="Confirmed", tags=None, dry_run=False):
         vals = sync_odoo._build_org_vals(org, status, tags)
         with patch.object(
             sync_odoo, "odoo_search", return_value=[current]
         ), patch.object(sync_odoo, "odoo_write") as write:
-            sync_odoo._diff_and_update_org(org, 1, vals, status, tags, dry_run)
+            sync_odoo._update_org(org, 1, vals, dry_run)
         return write
 
     def test_no_write_when_unchanged(self):
         """Desired vals identical to the current row produce no write."""
         org = OrganizationFactory(name="acme-diff-1")
-        self._diff(org, self._current_from_org(org)).assert_not_called()
+        self._update(org, self._current_from_org(org)).assert_not_called()
 
     def test_writes_when_field_changes(self):
         """A changed scalar field (city) triggers a single write."""
         org = OrganizationFactory(name="acme-diff-2", city="Cambridge")
-        write = self._diff(org, self._current_from_org(org, city="Boston"))
+        write = self._update(org, self._current_from_org(org, city="Boston"))
         write.assert_called_once()
 
     def test_dry_run_never_writes(self):
         """Dry-run performs no write even when there is a diff."""
         org = OrganizationFactory(name="acme-diff-3", city="Cambridge")
-        write = self._diff(
+        write = self._update(
             org, self._current_from_org(org, city="Boston"), dry_run=True
         )
         write.assert_not_called()
 
-    def test_false_empty_string_coercion_no_write(self):
+    def test_false_empty_string_no_write(self):
         """Odoo's False for an empty char field equals a desired ''."""
         org = OrganizationFactory(name="acme-diff-4", city="")
-        write = self._diff(org, self._current_from_org(org, city=False))
+        write = self._update(org, self._current_from_org(org, city=False))
         write.assert_not_called()
 
     def test_missing_member_tag_triggers_write(self):
-        """A member tag absent from the current row triggers a write."""
+        """A member tag absent from the current row is linked."""
         org = OrganizationFactory(name="acme-diff-5")
-        write = self._diff(org, self._current_from_org(org, category_id=[]), tags=[1])
-        write.assert_called_once()
+        write = self._update(org, self._current_from_org(org), tags=[1])
+        assert write.call_args.args[2]["category_id"] == [(4, 1)]
+
+    def test_present_member_tag_no_write(self):
+        """A member tag already on the row writes nothing."""
+        org = OrganizationFactory(name="acme-diff-6")
+        current = self._current_from_org(org, category_id=[1, 5])
+        self._update(org, current, tags=[1]).assert_not_called()
+
+
+class TestFindOrgId:
+    """_find_org_id looks an org up by slug."""
+
+    def test_found(self):
+        """A matching company partner yields its id."""
+        with patch.object(sync_odoo, "odoo_search", return_value=[{"id": 4}]) as s:
+            assert sync_odoo._find_org_id("acme") == 4
+        assert ["x_studio_slug", "=", "acme"] in s.call_args.args[1]
+
+    def test_missing(self):
+        """No match yields None."""
+        with patch.object(sync_odoo, "odoo_search", return_value=[]):
+            assert sync_odoo._find_org_id("acme") is None
 
 
 @pytest.mark.django_db
