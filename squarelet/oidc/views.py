@@ -7,7 +7,6 @@ from django.shortcuts import render
 from oidc_provider.models import Client
 from oidc_provider.views import AuthorizeView as BaseAuthorizeView
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -121,7 +120,7 @@ class OIDCRedirectURIUpdater(APIView):
     ```
     """
 
-    permission_classes = [(ServiceAccountPermission & ScopePermission) | IsAdminUser]
+    permission_classes = [ServiceAccountPermission & ScopePermission]
 
     write_scopes = ("write_client_redirect_uris",)
 

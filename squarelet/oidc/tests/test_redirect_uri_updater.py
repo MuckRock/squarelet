@@ -49,8 +49,10 @@ class TestOIDCRedirectURIUpdater:
         target.refresh_from_db()
         assert NEW_URI not in target.redirect_uris
 
-    def test_staff_user_adds_redirect_uri(self, api_client, user_factory):
+    def test_staff_user_cannot_change_redirect_uris(self, api_client, user_factory):
         target = ClientFactory()
         api_client.force_authenticate(user=user_factory(is_staff=True))
         response = add_redirect_uri(api_client, target)
-        assert response.status_code == status.HTTP_200_OK
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        target.refresh_from_db()
+        assert NEW_URI not in target.redirect_uris
