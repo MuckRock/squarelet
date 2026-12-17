@@ -102,7 +102,7 @@ def odoo_unlink(model, ids):
 
 
 def log_org_note(odoo_id, body, dry_run=False):
-    """Post an internal note to an org's Odoo chatter (mail.thread log)."""
+    """Post an internal note to a partner's Odoo chatter (org or contact)."""
     if dry_run:
         logger.info("[DRY RUN] Would log note on Odoo ID %s: %s", odoo_id, body)
         return
@@ -240,6 +240,28 @@ def _line_key(line):
     return (_TIER_SLUG_BY_ID.get(line["x_tier_id"][0]), _source_id(line))
 
 
+def _line_label(line):
+    """A plan line's tier name, with its source when it was copied from an org."""
+    if line["x_source_id"]:
+        return f"{line['x_tier_id'][1]} (via {line['x_source_id'][1]})"
+    return line["x_tier_id"][1]
+
+
+def _note_removed(lines, reason, dry_run):
+    """Post one chatter note per partner naming the plan lines removed from it."""
+    labels_by_partner = {}
+    for line in lines:
+        labels_by_partner.setdefault(line["x_partner_id"][0], []).append(
+            _line_label(line)
+        )
+    for partner_id, labels in labels_by_partner.items():
+        log_org_note(
+            partner_id,
+            f"Plan line(s) removed by Accounts sync ({reason}): {', '.join(labels)}",
+            dry_run=dry_run,
+        )
+
+
 def _write_plan_line(partner_id, label, spec, line, dry_run):
     """Create a missing plan line, or update one whose fields differ."""
     vals = {}
@@ -278,11 +300,11 @@ def _write_plan_line(partner_id, label, spec, line, dry_run):
 
 
 def _sync_plan_lines(partner_id, label, specs, dry_run, managed_sources=None):
-    """Match a partner's lines from managed_sources to specs; returns removed names."""
+    """Match a partner's lines from managed_sources to specs, noting any removals."""
     current = odoo_search_all(
         "x_plan_line",
         [["x_partner_id", "=", partner_id]],
-        ["id", "x_tier_id", "x_source_id"] + LINE_FIELDS,
+        ["id", "x_partner_id", "x_tier_id", "x_source_id"] + LINE_FIELDS,
     )
     current_by_key = {}
     for line in current:
@@ -296,30 +318,23 @@ def _sync_plan_lines(partner_id, label, specs, dry_run, managed_sources=None):
     for key, spec in desired_by_key.items():
         _write_plan_line(partner_id, label, spec, current_by_key.get(key), dry_run)
 
-    stale_ids = []
-    stale_names = []
+    stale = []
     for key, line in current_by_key.items():
         if key not in desired_by_key:
-            stale_ids.append(line["id"])
-            stale_names.append(line["x_tier_id"][1])
-    if not stale_ids:
-        return []
+            stale.append(line)
+    if not stale:
+        return
+    stale_ids = []
+    stale_labels = []
+    for line in stale:
+        stale_ids.append(line["id"])
+        stale_labels.append(_line_label(line))
     if dry_run:
-        logger.info("[DRY RUN] Would remove plan lines for %s: %s", label, stale_names)
+        logger.info("[DRY RUN] Would remove plan lines for %s: %s", label, stale_labels)
     else:
         odoo_unlink("x_plan_line", stale_ids)
-        logger.info("Removed plan lines for %s: %s", label, stale_names)
-    return stale_names
-
-
-def _line_names(partner_id):
-    """Tier names of a partner's current plan lines, for notes."""
-    names = []
-    for line in odoo_search_all(
-        "x_plan_line", [["x_partner_id", "=", partner_id]], ["x_tier_id"]
-    ):
-        names.append(line["x_tier_id"][1])
-    return names
+        logger.info("Removed plan lines for %s: %s", label, stale_labels)
+    _note_removed(stale, "no longer in Accounts", dry_run)
 
 
 def _remove_member_lines(member_id, keys):
@@ -327,14 +342,17 @@ def _remove_member_lines(member_id, keys):
     current = odoo_search_all(
         "x_plan_line",
         [["x_partner_id", "=", member_id]],
-        ["id", "x_tier_id", "x_source_id"],
+        ["id", "x_partner_id", "x_tier_id", "x_source_id"],
     )
+    removed = []
     ids = []
     for line in current:
         if _line_key(line) in keys:
+            removed.append(line)
             ids.append(line["id"])
     if ids:
         odoo_unlink("x_plan_line", ids)
+        _note_removed(removed, "left the org", dry_run=False)
     return len(ids)
 
 
@@ -580,7 +598,7 @@ def _sweep_lapsed_personal_lines(active_contact_ids, dry_run=False):
             ["x_partner_id.is_company", "=", False],
             ["x_partner_id", "not in", sorted(active_contact_ids)],
         ],
-        ["id", "x_partner_id", "x_tier_id"],
+        ["id", "x_partner_id", "x_tier_id", "x_source_id"],
     )
     if not stale:
         return
@@ -595,6 +613,7 @@ def _sweep_lapsed_personal_lines(active_contact_ids, dry_run=False):
         )
     if not dry_run:
         odoo_unlink("x_plan_line", ids)
+    _note_removed(stale, "individual subscription ended", dry_run)
 
 
 def _build_individual_queryset():
@@ -610,7 +629,7 @@ def _build_individual_queryset():
 
 
 def cancel_org(odoo_id, name, dry_run=False):
-    """Mark a lapsed org Cancelled and note the plan lines it still carries."""
+    """Mark a lapsed org Cancelled and note it on the org."""
     if dry_run:
         logger.info("[DRY RUN] Would cancel lapsed org: %s (Odoo ID %s)", name, odoo_id)
     else:
@@ -620,12 +639,11 @@ def cancel_org(odoo_id, name, dry_run=False):
             {"x_studio_sunlight_status": "Cancelled"},
         )
         logger.info("Cancelled lapsed org: %s", name)
-    names = _line_names(odoo_id)
-    if names:
-        body = f"Marked Cancelled by Accounts sync — lost plan(s): {', '.join(names)}."
-    else:
-        body = "Marked Cancelled by Accounts sync — no active Sunlight plan."
-    log_org_note(odoo_id, body, dry_run=dry_run)
+    log_org_note(
+        odoo_id,
+        "Marked Cancelled by Accounts sync — no active plan in Accounts.",
+        dry_run=dry_run,
+    )
 
 
 def _sweep_lapsed_orgs(active_slugs, dry_run=False, only_slug=None):
@@ -663,7 +681,7 @@ def _sweep_lapsed_org_lines(active_slugs, dry_run=False, only_slug=None):
     if only_slug is not None:
         domain.append(["x_partner_id.x_studio_slug", "=", only_slug])
     org_lines = odoo_search_all(
-        "x_plan_line", domain, ["id", "x_partner_id", "x_tier_id"]
+        "x_plan_line", domain, ["id", "x_partner_id", "x_tier_id", "x_source_id"]
     )
     if not org_lines:
         return
@@ -694,6 +712,8 @@ def _sweep_lapsed_org_lines(active_slugs, dry_run=False, only_slug=None):
         )
     if not dry_run:
         odoo_unlink("x_plan_line", sorted(ids))
+    _note_removed(org_lines, "org no longer subscribed", dry_run)
+    _note_removed(copies, "source org no longer subscribed", dry_run)
 
 
 class CollaborativeConfig:
@@ -719,7 +739,6 @@ def remove_collaborative_tag(tagged, config, dry_run=False):
         )
         return
     odoo_write("res.partner", [tagged["id"]], {"category_id": [(3, config.tag_id)]})
-    removed_names = []
     if config.odoo_id:
         sourced = odoo_search_all(
             "x_plan_line",
@@ -727,23 +746,15 @@ def remove_collaborative_tag(tagged, config, dry_run=False):
                 ["x_source_id", "=", config.odoo_id],
                 ["x_partner_id", "child_of", tagged["id"]],
             ],
-            ["id", "x_tier_id", "x_partner_id"],
+            ["id", "x_tier_id", "x_partner_id", "x_source_id"],
         )
         sourced_ids = []
         for line in sourced:
             sourced_ids.append(line["id"])
-            if line["x_partner_id"][0] == tagged["id"]:
-                removed_names.append(line["x_tier_id"][1])
         if sourced_ids:
             odoo_unlink("x_plan_line", sourced_ids)
+        _note_removed(sourced, f"no longer a {config.slug} member", dry_run)
     logger.info("Removed %s Member tag from: %s", config.slug, tagged["name"])
-    if removed_names:
-        log_org_note(
-            tagged["id"],
-            f"Plan(s) removed — no longer a {config.slug} member: "
-            f"{', '.join(removed_names)}",
-            dry_run=dry_run,
-        )
 
 
 def _sweep_stale_collaborative_tags(config, dry_run=False, only_slug=None):
@@ -926,13 +937,7 @@ def _sync_org(org, collaborative_data, dry_run, remove_members):
         logger.info("Skipping members for %s — org not yet in Odoo", org.name)
         return org.slug
 
-    removed_lines = _sync_plan_lines(odoo_org_id, org.name, desired_lines, dry_run)
-    if removed_lines:
-        log_org_note(
-            odoo_org_id,
-            f"Plan line(s) removed by Accounts sync: {', '.join(removed_lines)}",
-            dry_run=dry_run,
-        )
+    _sync_plan_lines(odoo_org_id, org.name, desired_lines, dry_run)
 
     # Members carry all of their org's lines, sourced from the org or its collaborative
     member_lines, member_sources, member_line_keys = _member_plan(
