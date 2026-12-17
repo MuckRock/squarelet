@@ -80,13 +80,9 @@
               </div>
 
 
-              {% if plan.held %}
+              {% if plan.held_subscription %}
                 <div class="plan-card-actions">
-                  <p class="caption">{% trans "You are already subscribed to this plan." %}</p>
-                  <a href="{% url subject|add:':subscriptions' subject_slug %}" class="btn primary ghost small">
-                    {% icon "gear" %}
-                    {% trans "Manage subscription" %}
-                  </a>
+                  {% include "subscriptions/includes/held_actions.html" with subscription=plan.held_subscription %}
                 </div>
               {% else %}
                 {% with benefits=plan.get_benefits %}
@@ -116,7 +112,7 @@
                         </div>
                       {% endfor %}
                     </div>
-                    <a href="{{ plan.checkout_url }}" class="btn premium">
+                    <a href="{{ plan.checkout_url }}" class="btn premium plan-subscribe">
                       {% trans "Subscribe" %}
                     </a>
                   </div>

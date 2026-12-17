@@ -1,0 +1,22 @@
+{% load i18n icon %}
+
+<p class="caption">
+  {% trans "You are already subscribed to this plan." %}
+  {% if subscription.end_date %}
+    {% trans "Ends on" %} <strong>{{ subscription.end_date }}</strong>.
+  {% elif subscription.next_date %}
+    {% trans "Renews on" %} <strong>{{ subscription.next_date }}</strong>.
+  {% endif %}
+</p>
+{% if subscription.offers_extension %}
+  {% url subject|add:':extend-subscription' subject_slug subscription.id as extend_url %}
+  <a href="{{ extend_url }}" class="btn primary ghost small">
+    {% icon "arrow-loop" %}
+    {% trans "Extend subscription" %}
+  </a>
+{% else %}
+  <a href="{% url subject|add:':subscriptions' subject_slug %}" class="btn primary ghost small">
+    {% icon "gear" %}
+    {% trans "Manage subscription" %}
+  </a>
+{% endif %}
