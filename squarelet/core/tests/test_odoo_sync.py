@@ -59,6 +59,7 @@ def _odoo_line(line_id, tier_id=ESSENTIAL_ID, source=False, **overrides):
     """A plan line as Odoo's search_read returns it, matching _spec() by default."""
     line = {
         "id": line_id,
+        "x_partner_id": [8, "Acme"],
         "x_tier_id": [
             tier_id,
             "Essential" if tier_id == ESSENTIAL_ID else "Enterprise",
@@ -416,6 +417,44 @@ class TestItemSpec:
         assert spec["x_cancelling"] is False
 
 
+class TestLineLabel:
+    """_line_label names a line by tier, adding its source for copies."""
+
+    def test_own_line(self):
+        """An unsourced line is just its tier name."""
+        assert sync_odoo._line_label(_odoo_line(1)) == "Essential"
+
+    def test_copied_line(self):
+        """A sourced line names where it came from."""
+        line = _odoo_line(1, source=[230, "RNN"])
+        assert sync_odoo._line_label(line) == "Essential (via RNN)"
+
+
+class TestNoteRemoved:
+    """_note_removed posts one chatter note per partner."""
+
+    def test_groups_by_partner(self):
+        """Lines on the same partner share one note; each partner gets its own."""
+        lines = [
+            _odoo_line(1),
+            _odoo_line(2, tier_id=ENTERPRISE_ID),
+            _odoo_line(3, x_partner_id=[9, "Jane"], source=[8, "Acme"]),
+        ]
+        with patch.object(sync_odoo, "log_org_note") as note:
+            sync_odoo._note_removed(lines, "testing", dry_run=False)
+        bodies = {}
+        for call in note.call_args_list:
+            bodies[call.args[0]] = call.args[1]
+        assert bodies[8].endswith("(testing): Essential, Enterprise")
+        assert bodies[9].endswith("(testing): Essential (via Acme)")
+
+    def test_nothing_removed_no_note(self):
+        """No lines means no notes."""
+        with patch.object(sync_odoo, "log_org_note") as note:
+            sync_odoo._note_removed([], "testing", dry_run=False)
+        note.assert_not_called()
+
+
 class TestKeys:
     """_spec_key and _line_key agree on (tier slug, source)."""
 
@@ -442,15 +481,17 @@ class TestSyncPlanLines:
             sync_odoo, "odoo_write"
         ) as write, patch.object(
             sync_odoo, "odoo_unlink"
-        ) as unlink:
-            removed = sync_odoo._sync_plan_lines(
+        ) as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ) as note:
+            sync_odoo._sync_plan_lines(
                 8, "Acme", specs, dry_run, managed_sources=managed_sources
             )
-        return removed, create, write, unlink
+        return create, write, unlink, note
 
     def test_creates_missing_line(self):
         """A spec with no matching line is created on the partner."""
-        _, create, write, unlink = self._run([], [_spec()])
+        create, write, unlink, note = self._run([], [_spec()])
         vals = create.call_args.args[1]
         assert create.call_args.args[0] == "x_plan_line"
         assert vals["x_partner_id"] == 8
@@ -458,17 +499,19 @@ class TestSyncPlanLines:
         assert vals["x_source_id"] is False
         write.assert_not_called()
         unlink.assert_not_called()
+        note.assert_not_called()
 
     def test_no_change_no_write(self):
         """A line matching its spec is left alone."""
-        _, create, write, unlink = self._run([_odoo_line(1)], [_spec()])
+        create, write, unlink, note = self._run([_odoo_line(1)], [_spec()])
         create.assert_not_called()
         write.assert_not_called()
         unlink.assert_not_called()
+        note.assert_not_called()
 
     def test_updates_changed_field(self):
         """A differing field updates the existing line in place."""
-        _, create, write, _ = self._run(
+        create, write, _, _ = self._run(
             [_odoo_line(1, x_rate="standard")], [_spec(x_rate="nonprofit")]
         )
         create.assert_not_called()
@@ -477,21 +520,21 @@ class TestSyncPlanLines:
 
     def test_keeps_odoo_date_when_accounts_has_none(self):
         """A spec with no Renews On leaves the date set in Odoo alone."""
-        _, _, write, _ = self._run(
+        _, write, _, _ = self._run(
             [_odoo_line(1, x_renews_on="2026-11-30")], [_spec(x_renews_on=False)]
         )
         write.assert_not_called()
 
-    def test_removes_stale_line(self):
-        """A line with no matching spec is removed and its tier name returned."""
-        removed, _, _, unlink = self._run([_odoo_line(1)], [])
+    def test_removes_stale_line_and_notes_it(self):
+        """A line with no matching spec is removed and noted on the partner."""
+        _, _, unlink, note = self._run([_odoo_line(1)], [])
         unlink.assert_called_once_with("x_plan_line", [1])
-        assert removed == ["Essential"]
+        assert note.call_args.args[0] == 8
+        assert note.call_args.args[1].endswith("Essential")
 
     def test_ignores_unmanaged_sources(self):
-        """Lines from a source this pass doesn't
-        manage are neither matched nor removed."""
-        _, create, _, unlink = self._run(
+        """Lines from a source this pass doesn't manage are left alone."""
+        create, _, unlink, _ = self._run(
             [_odoo_line(1, source=[230, "RNN"])], [_spec()], managed_sources={False}
         )
         create.assert_called_once()
@@ -500,41 +543,48 @@ class TestSyncPlanLines:
     def test_source_distinguishes_same_tier(self):
         """The same tier from two sources is two separate lines."""
         current = [_odoo_line(1), _odoo_line(2, source=[230, "RNN"])]
-        _, create, write, unlink = self._run(current, [_spec(), _spec(source=230)])
+        create, write, unlink, _ = self._run(current, [_spec(), _spec(source=230)])
         create.assert_not_called()
         write.assert_not_called()
         unlink.assert_not_called()
 
     def test_dry_run_never_writes(self):
-        """Dry-run creates, updates and removes nothing, but reports removals."""
+        """Dry-run creates, updates and removes nothing, but still reports removals."""
         current = [_odoo_line(1, x_rate="comped"), _odoo_line(2, tier_id=ENTERPRISE_ID)]
-        removed, create, write, unlink = self._run(current, [_spec()], dry_run=True)
+        create, write, unlink, note = self._run(current, [_spec()], dry_run=True)
         create.assert_not_called()
         write.assert_not_called()
         unlink.assert_not_called()
-        assert removed == ["Enterprise"]
+        assert note.call_args.args[1].endswith("Enterprise")
+        assert note.call_args.kwargs["dry_run"] is True
 
 
 class TestRemoveMemberLines:
     """_remove_member_lines deletes only lines whose key the org manages."""
 
-    def test_removes_matching_keys_only(self):
-        """Lines copied from the org go; the member's other lines stay."""
+    def test_removes_matching_keys_only_and_notes_them(self):
+        """Lines copied from the org go and are noted; other lines stay."""
         current = [_odoo_line(1, source=[55, "Acme"]), _odoo_line(2)]
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=current
-        ), patch.object(sync_odoo, "odoo_unlink") as unlink:
+        ), patch.object(sync_odoo, "odoo_unlink") as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ) as note:
             count = sync_odoo._remove_member_lines(8, {("sunlight-essential", 55)})
         unlink.assert_called_once_with("x_plan_line", [1])
         assert count == 1
+        assert note.call_args.args[1].endswith("(left the org): Essential (via Acme)")
 
     def test_nothing_to_remove(self):
-        """No matching lines means no unlink call."""
+        """No matching lines means no unlink and no note."""
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=[_odoo_line(2)]
-        ), patch.object(sync_odoo, "odoo_unlink") as unlink:
+        ), patch.object(sync_odoo, "odoo_unlink") as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ) as note:
             assert sync_odoo._remove_member_lines(8, {("sunlight-essential", 55)}) == 0
         unlink.assert_not_called()
+        note.assert_not_called()
 
 
 class TestSunlightStatus:
@@ -968,24 +1018,29 @@ class TestSweepLapsedPersonalLines:
 
     def _stale(self):
         return [
-            {"id": 1, "x_partner_id": [8, "Jane"], "x_tier_id": [3, "Professional"]},
-            {"id": 2, "x_partner_id": [9, "Joe"], "x_tier_id": [3, "Professional"]},
+            _odoo_line(1, x_partner_id=[8, "Jane"], x_tier_id=[3, "Professional"]),
+            _odoo_line(2, x_partner_id=[9, "Joe"], x_tier_id=[3, "Professional"]),
         ]
 
-    def test_removes_stale_lines(self):
-        """Every stale personal line is unlinked, excluding active contacts."""
+    def test_removes_stale_lines_and_notes_each_contact(self):
+        """Every stale personal line is unlinked and each contact gets a note."""
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=self._stale()
-        ) as search, patch.object(sync_odoo, "odoo_unlink") as unlink:
+        ) as search, patch.object(sync_odoo, "odoo_unlink") as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ) as note:
             sync_odoo._sweep_lapsed_personal_lines({20, 10}, dry_run=False)
         unlink.assert_called_once_with("x_plan_line", [1, 2])
         assert ["x_partner_id", "not in", [10, 20]] in search.call_args.args[1]
+        assert note.call_count == 2
 
     def test_dry_run_no_unlink(self):
         """Dry-run reports but removes nothing."""
         with patch.object(
             sync_odoo, "odoo_search_all", return_value=self._stale()
-        ), patch.object(sync_odoo, "odoo_unlink") as unlink:
+        ), patch.object(sync_odoo, "odoo_unlink") as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ):
             sync_odoo._sweep_lapsed_personal_lines(set(), dry_run=True)
         unlink.assert_not_called()
 
@@ -999,26 +1054,74 @@ class TestSweepLapsedPersonalLines:
 
 
 class TestCancelOrg:
-    """cancel_org sets sunlight status to Cancelled and notes the lines it held."""
+    """cancel_org sets sunlight status to Cancelled and notes it."""
 
-    def test_writes_cancelled_status_and_names_lines(self):
-        """A live cancel writes Cancelled and the note names the org's lines."""
+    def test_writes_cancelled_status_and_notes(self):
+        """A live cancel writes Cancelled and posts a note on the org."""
         with patch.object(sync_odoo, "odoo_write") as write, patch.object(
-            sync_odoo, "_line_names", return_value=["Essential"]
-        ), patch.object(sync_odoo, "log_org_note") as note:
+            sync_odoo, "log_org_note"
+        ) as note:
             sync_odoo.cancel_org(1, "Acme", dry_run=False)
         write.assert_called_once_with(
             "res.partner", [1], {"x_studio_sunlight_status": "Cancelled"}
         )
-        assert "Essential" in note.call_args.args[1]
+        assert note.call_args.args[0] == 1
 
     def test_dry_run_no_write(self):
         """Dry-run performs no write."""
         with patch.object(sync_odoo, "odoo_write") as write, patch.object(
-            sync_odoo, "_line_names", return_value=[]
-        ), patch.object(sync_odoo, "log_org_note"):
+            sync_odoo, "log_org_note"
+        ):
             sync_odoo.cancel_org(1, "Acme", dry_run=True)
         write.assert_not_called()
+
+
+class TestSweepLapsedOrgLines:
+    """_sweep_lapsed_org_lines clears lapsed orgs' lines and the copies of them."""
+
+    def _run(self, org_lines, copies, dry_run=False, only_slug=None):
+        with patch.object(
+            sync_odoo, "odoo_search_all", side_effect=[org_lines, copies]
+        ) as search, patch.object(sync_odoo, "odoo_unlink") as unlink, patch.object(
+            sync_odoo, "log_org_note"
+        ) as note:
+            sync_odoo._sweep_lapsed_org_lines(
+                {"active-org"}, dry_run=dry_run, only_slug=only_slug
+            )
+        return search, unlink, note
+
+    def test_removes_org_lines_and_copies(self):
+        """The lapsed org's lines and every copy sourced from it are removed."""
+        org_lines = [_odoo_line(1, x_partner_id=[55, "Acme"])]
+        copies = [_odoo_line(2, x_partner_id=[8, "Jane"], source=[55, "Acme"])]
+        search, unlink, note = self._run(org_lines, copies)
+        unlink.assert_called_once_with("x_plan_line", [1, 2])
+        assert ["x_source_id", "in", [55]] in search.call_args_list[1].args[1]
+        partners = set()
+        for call in note.call_args_list:
+            partners.add(call.args[0])
+        assert partners == {55, 8}
+
+    def test_active_and_unslugged_orgs_excluded(self):
+        """The domain skips active orgs, skipped orgs and companies with no slug."""
+        search, _, _ = self._run([], [])
+        domain = search.call_args_list[0].args[1]
+        assert ["x_partner_id.x_studio_slug", "!=", False] in domain
+        excluded = sorted({"active-org"} | sync_odoo.SKIP_SLUGS)
+        assert ["x_partner_id.x_studio_slug", "not in", excluded] in domain
+
+    def test_nothing_lapsed(self):
+        """No lapsed org lines means no copy search and no unlink."""
+        search, unlink, note = self._run([], [])
+        assert search.call_count == 1
+        unlink.assert_not_called()
+        note.assert_not_called()
+
+    def test_dry_run_no_unlink(self):
+        """Dry-run reports but removes nothing."""
+        org_lines = [_odoo_line(1, x_partner_id=[55, "Acme"])]
+        _, unlink, _ = self._run(org_lines, [], dry_run=True)
+        unlink.assert_not_called()
 
 
 class TestCollaborativeConfig:
@@ -1040,13 +1143,16 @@ class TestRemoveCollaborativeTag:
     """remove_collaborative_tag drops the tag and the lines sourced from it."""
 
     def test_removes_tag_and_sourced_lines(self):
-        """The tag is unlinked, sourced lines on the org and its contacts go,
-        and the note names only the org's own lines."""
+        """The tag goes, sourced lines on the org and its contacts go, each noted."""
         tagged = {"id": 1, "name": "Acme"}
         cfg = sync_odoo.CollaborativeConfig("rural-news-network", 3, set(), 230, [])
         sourced = [
-            {"id": 5, "x_tier_id": [10, "Enterprise"], "x_partner_id": [1, "Acme"]},
-            {"id": 6, "x_tier_id": [10, "Enterprise"], "x_partner_id": [2, "Jane"]},
+            _odoo_line(
+                5, tier_id=ENTERPRISE_ID, x_partner_id=[1, "Acme"], source=[230, "RNN"]
+            ),
+            _odoo_line(
+                6, tier_id=ENTERPRISE_ID, x_partner_id=[2, "Jane"], source=[230, "RNN"]
+            ),
         ]
         with patch.object(sync_odoo, "odoo_write") as write, patch.object(
             sync_odoo, "odoo_search_all", return_value=sourced
@@ -1056,7 +1162,10 @@ class TestRemoveCollaborativeTag:
             sync_odoo.remove_collaborative_tag(tagged, cfg, dry_run=False)
         write.assert_called_once_with("res.partner", [1], {"category_id": [(3, 3)]})
         unlink.assert_called_once_with("x_plan_line", [5, 6])
-        assert note.call_args.args[1].endswith("Enterprise")
+        partners = set()
+        for call in note.call_args_list:
+            partners.add(call.args[0])
+        assert partners == {1, 2}
 
     def test_no_odoo_partner_only_untags(self):
         """A collaborative missing from Odoo has no lines to remove."""
