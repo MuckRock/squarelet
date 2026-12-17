@@ -296,6 +296,18 @@ class StripeModernChargeService(ChargeService):
             )
         return intent.latest_charge, intent.payment_method
 
+    def retrieve_payment_intent(self, payment_intent_id):
+        return stripe.PaymentIntent.retrieve(payment_intent_id)
+
+    def set_payment_intent_metadata(self, payment_intent_id, metadata):
+        return stripe.PaymentIntent.modify(payment_intent_id, metadata=metadata)
+
+    def set_charge_metadata(self, charge_id, metadata):
+        return stripe.Charge.modify(charge_id, metadata=metadata)
+
+    def set_refund_metadata(self, refund_id, metadata):
+        return stripe.Refund.modify(refund_id, metadata=metadata)
+
 
 class StripeModernInvoiceService(InvoiceService):
     """Invoice operations using current Stripe API."""
