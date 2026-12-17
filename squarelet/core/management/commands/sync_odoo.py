@@ -653,6 +653,49 @@ def _sweep_lapsed_orgs(active_slugs, dry_run=False, only_slug=None):
         cancel_org(org["id"], org["name"], dry_run=dry_run)
 
 
+def _sweep_lapsed_org_lines(active_slugs, dry_run=False, only_slug=None):
+    """Remove plan lines from lapsed orgs and the copies sourced from them."""
+    domain = [
+        ["x_partner_id.is_company", "=", True],
+        ["x_partner_id.x_studio_slug", "!=", False],
+        ["x_partner_id.x_studio_slug", "not in", sorted(active_slugs | SKIP_SLUGS)],
+    ]
+    if only_slug is not None:
+        domain.append(["x_partner_id.x_studio_slug", "=", only_slug])
+    org_lines = odoo_search_all(
+        "x_plan_line", domain, ["id", "x_partner_id", "x_tier_id"]
+    )
+    if not org_lines:
+        return
+    lapsed_org_ids = set()
+    ids = set()
+    for line in org_lines:
+        lapsed_org_ids.add(line["x_partner_id"][0])
+        ids.add(line["id"])
+        logger.info(
+            "%sRemoving lapsed org plan line %s from %s",
+            "[DRY RUN] " if dry_run else "",
+            line["x_tier_id"][1],
+            line["x_partner_id"][1],
+        )
+    copies = odoo_search_all(
+        "x_plan_line",
+        [["x_source_id", "in", sorted(lapsed_org_ids)]],
+        ["id", "x_partner_id", "x_tier_id", "x_source_id"],
+    )
+    for line in copies:
+        ids.add(line["id"])
+        logger.info(
+            "%sRemoving plan line %s from %s (copied from lapsed %s)",
+            "[DRY RUN] " if dry_run else "",
+            line["x_tier_id"][1],
+            line["x_partner_id"][1],
+            line["x_source_id"][1],
+        )
+    if not dry_run:
+        odoo_unlink("x_plan_line", sorted(ids))
+
+
 class CollaborativeConfig:
     """Holds resolved runtime data for a collaborative org."""
 
@@ -933,6 +976,7 @@ def _run_sync(dry_run, remove_members, slug):
             active_contact_ids.add(contact_id)
 
     _sweep_lapsed_orgs(active_slugs, dry_run=dry_run, only_slug=slug)
+    _sweep_lapsed_org_lines(active_slugs, dry_run=dry_run, only_slug=slug)
     if not slug:
         _sweep_lapsed_personal_lines(active_contact_ids, dry_run=dry_run)
     for config in collaborative_data.values():
