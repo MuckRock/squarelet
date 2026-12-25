@@ -100,39 +100,19 @@ http {
 		server unix:/tmp/nginx.socket fail_timeout=0;
  	}
 
-    <% if ENV.key?("PRESSPASS_DOMAIN") %>
-        server {
-            listen <%= ENV["PORT"] %>;
-            server_name <%= ENV["PRESSPASS_DOMAIN"] %>;
-            keepalive_timeout 5;
-            limit_req zone=one burst=20 nodelay;
-            if ($http_host ~ "\.$" ){
-                rewrite ^(.*) $scheme://$host$1 permanent;
-            }
-
-            proxy_intercept_errors on;
-            error_page 404 =302 <%= ENV["PRESSPASS_URL"] %>/404;
-
-            location /pp-api/ {
-                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                proxy_set_header Host $http_host;
-                proxy_redirect off;
-                proxy_pass http://app_server;
-            }
-            location /openid/ {
-                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-                proxy_set_header Host $http_host;
-                proxy_redirect off;
-                proxy_pass http://app_server;
-            }
-        }
-    <% end %>
 
 	server {
 		listen <%= ENV["PORT"] %> default_server;
 		server_name _;
 		keepalive_timeout 5;
 		limit_req zone=one burst=20 nodelay;
+		<% if ENV.key?('CLOUDFLARE_ORIGIN_SECRET') %>
+		if ($http_x_origin_secret != "<%= ENV['CLOUDFLARE_ORIGIN_SECRET'] %>") {
+			return 403;
+		}
+		<% end %>
+
+
 		if ($http_host ~ "\.$" ){
 			rewrite ^(.*) $scheme://$host$1 permanent;
 		}
@@ -147,6 +127,7 @@ http {
 		location / {
 			proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 			proxy_set_header Host $http_host;
+			proxy_set_header X-Origin-Secret "";
 			proxy_redirect off;
 			proxy_pass http://app_server;
 		}
