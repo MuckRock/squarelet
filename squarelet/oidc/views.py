@@ -4,6 +4,10 @@ from django.db import transaction
 from django.shortcuts import render
 
 # Third Party
+from oidc_provider.lib.endpoints.authorize import (
+    AuthorizeEndpoint as BaseAuthorizeEndpoint,
+)
+from oidc_provider.lib.errors import AuthorizeError
 from oidc_provider.models import Client
 from oidc_provider.views import AuthorizeView as BaseAuthorizeView
 from rest_framework import status
@@ -15,6 +19,19 @@ from squarelet.oidc.models import ClientProfile
 from squarelet.oidc.permissions import ScopePermission, ServiceAccountPermission
 
 
+class AuthorizeEndpoint(BaseAuthorizeEndpoint):
+    """Enforce the client's registered response types on every request"""
+
+    def validate_params(self):
+        super().validate_params()
+        if self.params["response_type"] not in self.client.response_type_values():
+            raise AuthorizeError(
+                self.params["redirect_uri"],
+                "unsupported_response_type",
+                self.grant_type,
+            )
+
+
 class AuthorizeView(BaseAuthorizeView):
     """
     We customize the AuthorizeView to show additional information
@@ -22,6 +39,7 @@ class AuthorizeView(BaseAuthorizeView):
     """
 
     DISMISS_SESSION_KEY = "verification_notice_dismissed"
+    authorize_endpoint_class = AuthorizeEndpoint
 
     def get(self, request, *args, **kwargs):
         notice = self._verification_notice(request)
