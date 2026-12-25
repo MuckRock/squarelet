@@ -352,6 +352,11 @@ class InvitationAccept(DetailView):
         return handler(request, invitation)
 
     def _accept(self, request, invitation):
+        if invitation.request:
+            messages.error(
+                request, "Only an organization admin can accept a join request"
+            )
+            return redirect(request.user)
         form = InvitationAcceptForm(
             request.POST, invitation=invitation, user=request.user
         )
