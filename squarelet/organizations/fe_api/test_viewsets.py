@@ -383,3 +383,25 @@ def test_create_invitation_allows_session_auth(
     )
 
     assert response.status_code == status.HTTP_201_CREATED
+
+
+@pytest.mark.django_db
+def test_create_invitation_ignores_request(
+    api_client, user_factory, organization_factory, mocker
+):
+    """Admins cannot create join requests for other users"""
+    org = organization_factory()
+    admin = user_factory(email_verified=True)
+    org.memberships.create(user=admin, admin=True)
+    invitee = user_factory()
+    mocker.patch("squarelet.organizations.models.Invitation.send")
+
+    api_client.force_authenticate(admin)
+    response = api_client.post(
+        reverse("fe_api:fe-invitations-list"),
+        data={"user": invitee.pk, "organization": org.pk, "request": True},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED
+    assert Invitation.objects.get(organization=org, user=invitee).request is False
