@@ -384,6 +384,7 @@ def test_create_invitation_allows_session_auth(
 
     assert response.status_code == status.HTTP_201_CREATED
 
+
 @pytest.mark.django_db
 def test_create_invitation_ignores_request(
     api_client, user_factory, organization_factory, mocker
