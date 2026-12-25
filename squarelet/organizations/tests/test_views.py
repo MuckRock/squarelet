@@ -4197,6 +4197,20 @@ class TestManageMembers(ViewTestMixin):  # pylint: disable=too-many-public-metho
             messages.SUCCESS, f"Invitation from {invitation.email} accepted"
         )
 
+    def test_accept_invite_not_a_request(
+        self, rf, organization_factory, user_factory, invitation_factory
+    ):
+        """Admins cannot accept an invitation on behalf of the invitee"""
+        user = user_factory()
+        invitee = user_factory()
+        organization = organization_factory(admins=[user])
+        invitation = invitation_factory(organization=organization, user=invitee)
+        data = {"action": "acceptinvite", "inviteid": invitation.pk}
+        self.call_view(rf, user, data, slug=organization.slug)
+        invitation.refresh_from_db()
+        assert invitation.accepted_at is None
+        assert not organization.has_member(invitee)
+
     def test_reject_invite(
         self, rf, organization_factory, user_factory, invitation_factory
     ):
