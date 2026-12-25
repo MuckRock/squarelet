@@ -39,8 +39,7 @@ class TestUserAPI:
         assert response_json["name"] == user.name
         assert response_json["preferred_username"] == user.username
 
-    def test_create(self, user_factory, mocker):
-        user = user_factory(is_staff=True)
+    def test_create(self, mocker):
         data = {
             "preferred_username": "john.doe",
             "name": "John Doe",
