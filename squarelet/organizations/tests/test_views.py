@@ -4811,6 +4811,26 @@ class TestInvitationAccept(ViewTestMixin):
         assert invitation.accepted_at is not None
         assert invitation.organization.has_member(user)
 
+    def test_accept_own_join_request(self, rf, invitation_factory, user_factory):
+        """Users cannot accept their own join request"""
+        user = user_factory()
+        invitation = invitation_factory(user=user, email=user.email, request=True)
+        self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
+        invitation.refresh_from_db()
+        assert invitation.accepted_at is None
+        assert not invitation.organization.has_member(user)
+        self.assert_message(
+            messages.ERROR, "Only an organization admin can accept a join request"
+        )
+
+    def test_withdraw_own_join_request(self, rf, invitation_factory, user_factory):
+        """Users can still withdraw their own join request"""
+        user = user_factory()
+        invitation = invitation_factory(user=user, email=user.email, request=True)
+        self.call_view(rf, user, {"action": "withdraw"}, uuid=invitation.uuid)
+        invitation.refresh_from_db()
+        assert invitation.withdrawn_at is not None
+
     def test_reject(self, rf, invitation_factory, user_factory):
         invitation = invitation_factory()
         user = user_factory()
