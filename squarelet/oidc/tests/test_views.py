@@ -8,7 +8,7 @@ from django.urls import reverse
 
 # Third Party
 import pytest
-from oidc_provider.models import ResponseType
+from oidc_provider.models import ResponseType, Token
 
 # Squarelet
 from squarelet.oidc.tests.factories import ClientFactory, ClientProfileFactory
@@ -201,3 +201,45 @@ class TestAuthorizeVerificationNotice:
         assert response.status_code == 302
         assert response["Location"].startswith(reverse("account_login"))
         assert NOTICE_TEMPLATE not in templates_used(response)
+
+
+@pytest.mark.django_db()
+class TestAuthorizeResponseType:
+    """A client registered only for `code` can never be used to get a token"""
+
+    def _authorize(self, **params):
+        """Log in as an ordinary user and ask to authorize a code-only client"""
+        code, _ = ResponseType.objects.get_or_create(
+            value="code", defaults={"description": "Authorization Code Flow"}
+        )
+        oidc_client = ClientFactory(_scope="read_user", require_consent=False)
+        oidc_client.redirect_uris = ["https://example.com/callback/"]
+        oidc_client.save()
+        oidc_client.response_types.add(code)
+        http = DjangoTestClient()
+        http.force_login(UserFactory(is_staff=False))
+        return http.get(
+            reverse("oidc_provider:authorize"),
+            {
+                "client_id": oidc_client.client_id,
+                "redirect_uri": "https://example.com/callback/",
+                "nonce": "abc123",
+                **params,
+            },
+        )
+
+    def test_normal_login_gets_a_code(self):
+        response = self._authorize(response_type="code", scope="openid")
+        assert "code=" in response["Location"]
+        assert "access_token" not in response["Location"]
+
+    def test_token_with_openid_is_refused(self):
+        response = self._authorize(response_type="token", scope="openid read_user")
+        assert "access_token" not in response["Location"]
+        assert "error=" in response["Location"]
+
+    def test_token_without_openid_is_refused(self):
+        response = self._authorize(response_type="token", scope="read_user")
+        assert "access_token" not in response["Location"]
+        assert "error=unsupported_response_type" in response["Location"]
+        assert not Token.objects.exists()
