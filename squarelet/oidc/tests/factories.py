@@ -5,6 +5,7 @@ from uuid import uuid4
 
 # Third Party
 import factory
+from oidc_provider.lib.utils.token import create_token
 
 
 class ClientFactory(factory.django.DjangoModelFactory):
@@ -33,3 +34,9 @@ class ClientProfileFactory(factory.django.DjangoModelFactory):
 
     class Meta:
         model = "oidc.ClientProfile"
+
+
+def service_token(scope):
+    """Create a token for a confidential client acting as itself"""
+    client = ClientFactory(_scope=scope, require_consent=False)
+    return create_token(user=None, client=client, scope=[scope])

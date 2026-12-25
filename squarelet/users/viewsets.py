@@ -13,7 +13,6 @@ from allauth.account.models import EmailAddress, EmailConfirmationHMAC
 from allauth.account.utils import setup_user_email
 from oidc_provider.models import Token
 from rest_framework import status, viewsets
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -37,7 +36,7 @@ class UserViewSet(viewsets.ModelViewSet):
             to_attr="primary_emails",
         ),
     ).order_by("created_at")
-    permission_classes = (ScopePermission | IsAdminUser,)
+    permission_classes = (ServiceAccountPermission & ScopePermission,)
     read_scopes = ("read_user",)
     write_scopes = ("write_user",)
     lookup_field = "individual_organization_id"

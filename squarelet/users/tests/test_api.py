@@ -16,7 +16,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 # Squarelet
-from squarelet.oidc.tests.factories import ClientFactory
+from squarelet.oidc.tests.factories import ClientFactory, service_token
 
 
 @pytest.mark.django_db()
@@ -24,7 +24,7 @@ class TestUserAPI:
     def test_retrieve(self, user_factory, mocker):
         user = user_factory(is_staff=True)
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("read_user"))
         mocker.patch(
             "squarelet.organizations.models.Customer.stripe_customer",
             default_source=None,
@@ -39,8 +39,7 @@ class TestUserAPI:
         assert response_json["name"] == user.name
         assert response_json["preferred_username"] == user.username
 
-    def test_create(self, user_factory, mocker):
-        user = user_factory(is_staff=True)
+    def test_create(self, mocker):
         data = {
             "preferred_username": "john.doe",
             "name": "John Doe",
@@ -53,7 +52,7 @@ class TestUserAPI:
             invoice_settings=Mock(default_payment_method=None),
         )
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("write_user"))
         response = client.post("/api/users/", data)
         assert response.status_code == status.HTTP_201_CREATED
         response_json = json.loads(response.content)
@@ -79,7 +78,7 @@ class TestUserAPI:
             invoice_settings=Mock(default_payment_method=None),
         )
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("write_user"))
         response = client.post("/api/users/", data)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         response_json = json.loads(response.content)
