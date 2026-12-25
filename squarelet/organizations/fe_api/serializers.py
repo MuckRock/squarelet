@@ -84,6 +84,7 @@ class InvitationSerializer(serializers.ModelSerializer):
         read_only_fields = (
             "id",
             "uuid",
+            "request",
             "accepted_at",
             "rejected_at",
             "withdrawn_at",
