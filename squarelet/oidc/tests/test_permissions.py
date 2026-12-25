@@ -78,3 +78,38 @@ class TestServiceAccountPermission:
         )
         response = api_client.get(refresh_token_url(user_factory()))
         assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+@pytest.mark.django_db()
+class TestUserTokensCannotUseServiceAPIs:
+    """These APIs are for apps acting as themselves, never for a user's token"""
+
+    @pytest.mark.parametrize("is_staff", [False, True])
+    @pytest.mark.parametrize(
+        ("path", "scope"),
+        [
+            ("/api/users/", "read_user"),
+            ("/api/organizations/", "read_organization"),
+            ("/api/charges/", "read_charge"),
+        ],
+    )
+    def test_read_refused(self, user_factory, api_client, path, scope, is_staff):
+        user = user_factory(is_staff=is_staff)
+        client = ClientFactory(_scope=scope, require_consent=False)
+        token = create_token(user=user, client=client, scope=[scope])
+        api_client.force_authenticate(user=user, token=token)
+        response = api_client.get(path)
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
+    def test_charge_update_refused(self, user_factory, charge_factory, api_client):
+        user = user_factory()
+        charge = charge_factory(description="Original")
+        client = ClientFactory(_scope="write_charge")
+        token = create_token(user=user, client=client, scope=["write_charge"])
+        api_client.force_authenticate(user=user, token=token)
+        response = api_client.patch(
+            f"/api/charges/{charge.pk}/", {"description": "Changed"}
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        charge.refresh_from_db()
+        assert charge.description == "Original"

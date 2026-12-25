@@ -3,10 +3,9 @@ from django.utils import timezone
 
 # Third Party
 from rest_framework import viewsets
-from rest_framework.permissions import IsAdminUser
 
 # Squarelet
-from squarelet.oidc.permissions import ScopePermission
+from squarelet.oidc.permissions import ScopePermission, ServiceAccountPermission
 from squarelet.organizations.filters import OrganizationFilter
 from squarelet.organizations.models import Charge, Organization
 from squarelet.organizations.serializers import (
@@ -20,7 +19,7 @@ class OrganizationViewSet(viewsets.ModelViewSet):
     queryset = Organization.objects.prefetch_related(
         "subtypes__type", "users__memberships", "groups"
     )
-    permission_classes = (ScopePermission | IsAdminUser,)
+    permission_classes = (ServiceAccountPermission & ScopePermission,)
     read_scopes = ("read_organization",)
     write_scopes = ("write_organization",)
     lookup_field = "uuid"
@@ -48,7 +47,7 @@ class OrganizationViewSet(viewsets.ModelViewSet):
 class ChargeViewSet(viewsets.ModelViewSet):
     queryset = Charge.objects.all()
     serializer_class = ChargeSerializer
-    permission_classes = (ScopePermission | IsAdminUser,)
+    permission_classes = (ServiceAccountPermission & ScopePermission,)
     read_scopes = ("read_charge",)
     write_scopes = ("write_charge",)
     swagger_schema = None

@@ -15,7 +15,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 # Squarelet
-from squarelet.oidc.tests.factories import ClientFactory
+from squarelet.oidc.tests.factories import ClientFactory, service_token
 from squarelet.organizations.models import Charge
 from squarelet.organizations.tests.factories import OrganizationFactory
 
@@ -25,7 +25,7 @@ class TestOrganizationAPI:
     def test_retrieve(self, user_factory, mocker):
         user = user_factory(is_staff=True)
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("read_organization"))
         mocker.patch(
             "squarelet.organizations.models.Customer.stripe_customer",
             default_source=None,
@@ -65,7 +65,7 @@ class TestOrganizationAPI:
             "save_card": False,
         }
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("write_charge"))
         response = client.post("/api/charges/", data)
         assert response.status_code == status.HTTP_201_CREATED
         response_json = json.loads(response.content)
@@ -95,7 +95,7 @@ class TestOrganizationAPI:
             "save_card": False,
         }
         client = APIClient()
-        client.force_authenticate(user=user)
+        client.force_authenticate(token=service_token("write_charge"))
         response = client.post("/api/charges/", data)
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "No payment method on file" in response.json()["detail"]
