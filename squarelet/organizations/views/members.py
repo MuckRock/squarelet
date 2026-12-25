@@ -188,6 +188,10 @@ class ManageMembers(OrganizationPermissionMixin, DetailView):
         )
 
     def _handle_accept_invite(self, request):
+        # Admins may only accept join requests, invitees accept their own invitations
+        pending_requests = self.organization.invitations.get_pending_requests()
+        if not pending_requests.filter(pk=request.POST.get("inviteid")).exists():
+            return self._bad_call(request)
         return self._handle_invite(
             request,
             lambda invite: invite.accept(),

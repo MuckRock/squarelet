@@ -4188,7 +4188,9 @@ class TestManageMembers(ViewTestMixin):  # pylint: disable=too-many-public-metho
     ):
         user = user_factory()
         organization = organization_factory(admins=[user])
-        invitation = invitation_factory(organization=organization, user=user_factory())
+        invitation = invitation_factory(
+            organization=organization, user=user_factory(), request=True
+        )
         data = {"action": "acceptinvite", "inviteid": invitation.pk}
         self.call_view(rf, user, data, slug=organization.slug)
         invitation.refresh_from_db()
