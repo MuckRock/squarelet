@@ -405,3 +405,18 @@ def test_create_invitation_ignores_request(
 
     assert response.status_code == status.HTTP_201_CREATED
     assert Invitation.objects.get(organization=org, user=invitee).request is False
+
+@pytest.mark.django_db
+def test_cannot_accept_invitation_for_another_user(
+    api_client, user_factory, invitation_factory
+):
+    user = user_factory(email_verified=True)
+    invitation = invitation_factory(email=user.email, user=user_factory())
+
+    api_client.force_authenticate(user)
+    url = reverse("fe_api:fe-invitations-detail", args=[invitation.pk])
+    response = api_client.patch(url, data={"action": "accept"}, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    invitation.refresh_from_db()
+    assert invitation.accepted_at is None
