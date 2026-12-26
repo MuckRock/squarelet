@@ -29,6 +29,15 @@ jobs:
       - name: Check for migration conflicts
         run: .github/scripts/check_migration_conflicts.sh
 
+  nginx-logs:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that nginx redacts secrets from its access log
+        run: .github/scripts/check_nginx_logs.sh
+
   check:
     runs-on: ubuntu-latest
 
