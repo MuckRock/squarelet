@@ -4788,16 +4788,9 @@ class TestInvitationAccept(ViewTestMixin):
     view = views.InvitationAccept
     url = "/organizations/{uuid}/invitation/"
 
-    def _create_verified_email(self, user):
-        EmailAddress.objects.update_or_create(
-            user=user,
-            email=user.email,
-            defaults={"verified": True, "primary": True},
-        )
-
     def test_accept(self, rf, invitation_factory, user_factory):
-        invitation = invitation_factory()
-        user = user_factory()
+        user = user_factory(email_verified=True)
+        invitation = invitation_factory(email=user.email)
         self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
         invitation.refresh_from_db()
         assert invitation.accepted_at is not None
@@ -4819,9 +4812,8 @@ class TestInvitationAccept(ViewTestMixin):
         self, rf, invitation_factory, user_factory
     ):
         """Users with a verified email can accept admin invitations"""
-        invitation = invitation_factory(role=InvitationRole.admin)
-        user = user_factory()
-        self._create_verified_email(user)
+        user = user_factory(email_verified=True)
+        invitation = invitation_factory(email=user.email, role=InvitationRole.admin)
         self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
         invitation.refresh_from_db()
         assert invitation.accepted_at is not None
@@ -4855,6 +4847,40 @@ class TestInvitationAccept(ViewTestMixin):
         assert invitation.rejected_at is not None
         assert not invitation.organization.has_member(user)
 
+    def test_accept_for_another_user(self, rf, invitation_factory, user_factory):
+        """Users cannot accept an invitation for somebody else"""
+        invitee = user_factory()
+        invitation = invitation_factory(user=invitee, email=invitee.email)
+        self.call_view(rf, user_factory(), {"action": "accept"}, uuid=invitation.uuid)
+        invitation.refresh_from_db()
+        assert invitation.accepted_at is None
+        assert not invitation.organization.has_member(invitee)
+
+    def test_accept_unverified_email(self, rf, invitation_factory, user_factory):
+        """Users must verify the invited address before accepting"""
+        user = user_factory()
+        invitation = invitation_factory(email=user.email)
+        self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
+        invitation.refresh_from_db()
+        assert invitation.accepted_at is None
+
+    def test_accept_different_email(self, rf, invitation_factory, user_factory):
+        """Verifying some other address is not enough"""
+        user = user_factory(email_verified=True)
+        invitation = invitation_factory(
+            email="invited@example.com", role=InvitationRole.admin
+        )
+        self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
+        invitation.refresh_from_db()
+        assert invitation.accepted_at is None
+
+    def test_accept_open_link(self, rf, invitation_factory, user_factory):
+        """Links not sent to an address work for anyone"""
+        user = user_factory()
+        invitation = invitation_factory(email="")
+        self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
+        assert invitation.organization.has_member(user)
+
     def test_other(self, rf, invitation_factory, user_factory):
         invitation = invitation_factory()
         user = user_factory()
@@ -4865,8 +4891,8 @@ class TestInvitationAccept(ViewTestMixin):
 
     def test_accept_with_referer(self, rf, invitation_factory, user_factory):
         """Test that accept redirects to HTTP_REFERER when present"""
-        invitation = invitation_factory()
-        user = user_factory()
+        user = user_factory(email_verified=True)
+        invitation = invitation_factory(email=user.email)
 
         # Create request with HTTP_REFERER
         url = self.url.format(uuid=invitation.uuid)
@@ -4903,8 +4929,8 @@ class TestInvitationAccept(ViewTestMixin):
 
     def test_accept_without_referer(self, rf, invitation_factory, user_factory):
         """Test that accept falls back to default redirect when no HTTP_REFERER"""
-        invitation = invitation_factory()
-        user = user_factory()
+        user = user_factory(email_verified=True)
+        invitation = invitation_factory(email=user.email)
 
         response = self.call_view(rf, user, {"action": "accept"}, uuid=invitation.uuid)
 

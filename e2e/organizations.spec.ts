@@ -956,31 +956,21 @@ test.describe("Invitations for unverified users", () => {
     await expectFlashMessage(page, "success");
   }
 
-  test("can see and accept a member invitation", async ({ page }) => {
+  test("sees a member invitation but cannot accept it", async ({ page }) => {
     await inviteUnverifiedMember(page);
 
     // The unverified user logs in and views their account page
     await login(page, "e2e-unverified");
     await page.goto("/users/e2e-unverified/");
 
-    // The member invitation is visible and can be accepted
+    // The invitation is visible, but asks them to confirm their email first
     const invitation = page.locator(
       '.card-section:has(h3:text-is("Open invitations")) .card-item',
       { has: page.locator("text=e2e-public-org") },
     );
     await expect(invitation).toBeVisible();
-    await expect(invitation.locator('button[value="accept"]')).toBeVisible();
-
-    await invitation.locator('button[value="accept"]').click();
-    await expectFlashMessage(page, "success");
-
-    // The user is now a member of the organization
-    await login(page, "e2e-admin");
-    await page.goto("/organizations/e2e-public-org/manage-members/");
-    const membership = page.locator("#members .card-item", {
-      has: page.locator("h3", { hasText: "e2e-unverified" }),
-    });
-    await expect(membership).toBeVisible();
+    await expect(invitation.locator('button[value="accept"]')).toHaveCount(0);
+    await expect(invitation.locator('a[href$="#accounts"]')).toBeVisible();
   });
 
   test("sees an admin invitation but cannot accept it without verifying", async ({
@@ -1022,12 +1012,13 @@ test.describe("Invitations for unverified users", () => {
     await login(page, "e2e-unverified");
     await page.goto("/organizations/");
 
-    // The invitation appears in the pending-invitations section and is acceptable
+    // The invitation appears in the pending-invitations section, but is gated
     const invitation = page.locator("#invitations .card-item", {
       has: page.locator("text=e2e-public-org"),
     });
     await expect(invitation).toBeVisible();
-    await expect(invitation.locator('button[value="accept"]')).toBeVisible();
+    await expect(invitation.locator('button[value="accept"]')).toHaveCount(0);
+    await expect(invitation.locator('a[href$="#accounts"]')).toBeVisible();
   });
 
   test("see a member invitation in their invitation history", async ({
@@ -1038,13 +1029,13 @@ test.describe("Invitations for unverified users", () => {
     await login(page, "e2e-unverified");
     await page.goto("/users/e2e-unverified/invitations/");
 
-    // The invitation is listed and can be accepted from the history page
+    // The invitation is listed, but asks them to confirm their email first
     await expect(
       page.locator(".invitation-history-table tbody tr"),
     ).toHaveCount(1);
-    await expect(
-      page.locator(".invitation-actions button[value='accept']"),
-    ).toBeVisible();
+    const actions = page.locator(".invitation-actions");
+    await expect(actions.locator('button[value="accept"]')).toHaveCount(0);
+    await expect(actions.locator('a[href$="#accounts"]')).toBeVisible();
   });
 
   test("see a member invitation during onboarding", async ({ page }) => {
@@ -1070,7 +1061,8 @@ test.describe("Invitations for unverified users", () => {
       has: page.locator("text=e2e-public-org"),
     });
     await expect(invitation).toBeVisible();
-    await expect(invitation.locator('button[value="accept"]')).toBeVisible();
+    await expect(invitation.locator('button[value="accept"]')).toHaveCount(0);
+    await expect(invitation.locator('a[href$="#accounts"]')).toBeVisible();
   });
 
   // Look up the invitation-link landing page (/organizations/<uuid>/invitation/)
@@ -1088,7 +1080,7 @@ test.describe("Invitations for unverified users", () => {
     return `/organizations/${match[0]}/invitation/`;
   }
 
-  test("can accept a member invitation from the email-link page", async ({
+  test("member invitation email-link page shows the verification gate", async ({
     page,
   }) => {
     await inviteUnverifiedMember(page);
@@ -1097,20 +1089,9 @@ test.describe("Invitations for unverified users", () => {
     await login(page, "e2e-unverified");
     await page.goto(invitationPath);
 
-    // The shared accept-form partial renders working Accept/Reject controls
     const controls = page.locator(".control-group");
-    await expect(controls.locator('button[value="accept"]')).toBeVisible();
-    await controls.locator('button[value="accept"]').click();
-    await expectFlashMessage(page, "success");
-
-    // The user is now a member of the organization
-    await login(page, "e2e-admin");
-    await page.goto("/organizations/e2e-public-org/manage-members/");
-    await expect(
-      page.locator("#members .card-item", {
-        has: page.locator("h3", { hasText: "e2e-unverified" }),
-      }),
-    ).toBeVisible();
+    await expect(controls.locator('button[value="accept"]')).toHaveCount(0);
+    await expect(controls.locator('a[href$="#accounts"]')).toBeVisible();
   });
 
   test("admin invitation email-link page shows the verification gate", async ({
