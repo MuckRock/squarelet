@@ -81,10 +81,32 @@ http {
 
 	limit_req_zone $limit_key zone=one:10m rate=1r/s;
 
+	# Login links, OAuth codes and emailed keys work for anyone who can read the logs.
+	<%
+		secret_path = '/accounts/(?:password/reset/key|confirm-email)/'
+		# The second half matches parameters nested inside an encoded URL, such as next
+		secret_param = '(?:[?&]|%(?:25)*(?:3F|26))' \
+			'(?:url_auth_token|code|token|access_token|refresh_token|id_token|id_token_hint|client_secret|password)' \
+			'(?:=|%(?:25)*3D)'
+		# Each pass redacts one value
+		passes = [[secret_path, '[^/?]+']] + [[secret_param, '[^&]+']] * 3
+	%>
+	<% { 'request_uri' => 'safe_uri', 'http_referer' => 'safe_referer' }.each do |source, safe| %>
+		<% passes.each_with_index do |(secret, value), i| %>
+			<% input = i.zero? ? source : "#{safe}_#{i}" %>
+			<% output = i == passes.size - 1 ? safe : "#{safe}_#{i + 1}" %>
+			map $<%= input %> $<%= output %> {
+				default $<%= input %>;
+				"~*^(?<<%= safe %>_<%= i %>_pre>.*<%= secret %>)(?!REDACTED)<%= value %>(?<<%= safe %>_<%= i %>_post>.*)$" "${<%= safe %>_<%= i %>_pre}REDACTED${<%= safe %>_<%= i %>_post}";
+			}
+		<% end %>
+	<% end %>
+
 	log_format l2met 'measure#nginx.service=$request_time request_id=$http_x_request_id';
 	log_format compression '$remote_addr - $remote_user [$time_local] '
-	                       '"$request" $status $bytes_sent '
-	                       '"$http_referer" "$http_user_agent" "$gzip_ratio" "$http_x_forwarded_for"';
+	                       '"$request_method $safe_uri $server_protocol" $status $bytes_sent '
+	                       '"$safe_referer" "$http_user_agent" "$gzip_ratio" "$http_x_forwarded_for" '
+	                       'request_id=$http_x_request_id';
 	access_log logs/nginx/access.log compression;
 	error_log logs/nginx/error.log;
 
