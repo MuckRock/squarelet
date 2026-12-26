@@ -510,6 +510,8 @@ MAILGUN_ACCESS_KEY = env("MAILGUN_ACCESS_KEY")
 # ------------------------------------------------------------------------------
 SESAME_MAX_AGE = 60 * 60 * 24 * 2  # 2 days
 SESAME_ONE_TIME = True
+# Changing this cancels every outstanding autologin link
+SESAME_SALT = env("SESAME_SALT", default="sesame")
 
 
 # django-debug-toolbar
