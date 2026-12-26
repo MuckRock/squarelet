@@ -212,7 +212,7 @@ class MyUserAdmin(VersionAdmin, AuthUserAdmin):
         if obj is not None and obj.is_superuser and not request.user.is_superuser:
             return False
         return super().has_delete_permission(request, obj)
-        
+
     def get_fieldsets(self, request, obj=None):
         """Remove permission settings for non-super users"""
         if request.user.is_superuser:
