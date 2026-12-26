@@ -173,7 +173,7 @@ class AddMemberForm(forms.Form):
 class InvitationAcceptForm(forms.Form):
     """
     Validates that a user can accept an invitation.
-    Admin-role invitations require the user to have a verified email address.
+    Emailed invitations require the user to have verified the invited address.
     Exposes a class method to bind the class to an Invitation object.
     """
 
@@ -187,18 +187,20 @@ class InvitationAcceptForm(forms.Form):
 
     @property
     def requires_email_verification(self):
-        return (
-            self.invitation.role == InvitationRole.admin
-            and not self.user.emailaddress_set.filter(verified=True).exists()
-        )
+        verified = self.user.emailaddress_set.filter(verified=True)
+        if self.invitation.email:
+            return not verified.filter(email__iexact=self.invitation.email).exists()
+        return self.invitation.role == InvitationRole.admin and not verified.exists()
 
     def clean(self):
         cleaned_data = super().clean()
+        if self.invitation.user and self.invitation.user != self.user:
+            raise forms.ValidationError(_("This invitation is for a different user."))
         if self.requires_email_verification:
             raise forms.ValidationError(
                 _(
-                    "You must verify your email address before accepting "
-                    "an admin invitation."
+                    "You must verify the email address this invitation was sent to "
+                    "before accepting it."
                 )
             )
         return cleaned_data

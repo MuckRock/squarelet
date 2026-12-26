@@ -134,6 +134,8 @@ class Invitation(models.Model):
             )
         if self.accepted_at or self.rejected_at or self.withdrawn_at:
             raise ValueError("This invitation has already been closed")
+        if not self.request and self.user and user and user != self.user:
+            raise ValueError("This invitation is for a different user")
         if self.user is None:
             self.user = user
         self.accepted_at = timezone.now()
