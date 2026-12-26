@@ -201,6 +201,18 @@ class MyUserAdmin(VersionAdmin, AuthUserAdmin):
             )
         )
 
+    def has_change_permission(self, request, obj=None):
+        """Only superusers may edit superusers"""
+        if obj is not None and obj.is_superuser and not request.user.is_superuser:
+            return False
+        return super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        """Only superusers may delete superusers"""
+        if obj is not None and obj.is_superuser and not request.user.is_superuser:
+            return False
+        return super().has_delete_permission(request, obj)
+
     def get_fieldsets(self, request, obj=None):
         """Remove permission settings for non-super users"""
         if request.user.is_superuser:
