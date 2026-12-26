@@ -406,6 +406,7 @@ def test_create_invitation_ignores_request(
     assert response.status_code == status.HTTP_201_CREATED
     assert Invitation.objects.get(organization=org, user=invitee).request is False
 
+
 @pytest.mark.django_db
 def test_cannot_accept_invitation_for_another_user(
     api_client, user_factory, invitation_factory

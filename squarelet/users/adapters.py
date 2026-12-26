@@ -135,7 +135,9 @@ class AccountAdapter(DefaultAccountAdapter):
         invitation_uuid = request.session.get("invitation")
         super().login(request, user)
         if invitation_uuid is not None and request.user.is_authenticated:
-            Invitation.objects.filter(uuid=invitation_uuid).update(user=request.user)
+            Invitation.objects.filter(
+                uuid=invitation_uuid, request=False, email=""
+            ).update(user=request.user)
 
     def post_login(
         self,
