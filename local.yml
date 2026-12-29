@@ -12,9 +12,11 @@ services:
     volumes:
       - ./compose/local/nginx/nginx.conf:/etc/nginx/nginx.conf
       - ./config/certs:/etc/nginx/certs
+    # A second checkout sets these to 0 in .env for random ports, or its
+    # nginx (started as a dependency of `inv test`) takes the main one's.
     ports:
-      - "80:80"
-      - "443:443"
+      - "${SQUARELET_HTTP_PORT:-80}:80"
+      - "${SQUARELET_HTTPS_PORT:-443}:443"
     networks:
       default:
         aliases:
@@ -35,13 +37,13 @@ services:
     networks:
       default:
         aliases:
-          - internal.dev.mailhog.com
+          - dev.mailhog.com.internal
 
   squarelet_django: &django
     build:
       context: .
       dockerfile: ./compose/local/django/Dockerfile
-    image: squarelet_local_django
+    image: squarelet_local_django:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_postgres
       - squarelet_mailhog
@@ -56,14 +58,14 @@ services:
     networks:
       default:
         aliases:
-          - internal.dev.squarelet.com
-          - internal.dev.presspass.com
+          - dev.squarelet.com.internal
+          - dev.presspass.com.internal
 
   squarelet_vite:
     build:
       context: .
       dockerfile: ./compose/local/vite.Dockerfile
-    image: squarelet_local_vite
+    image: squarelet_local_vite:${COMPOSE_PROJECT_NAME:-squarelet}
     restart: always
     ports:
       - "4200:4200"
@@ -80,7 +82,7 @@ services:
     build:
       context: .
       dockerfile: ./compose/production/postgres/Dockerfile
-    image: squarelet_production_postgres15
+    image: squarelet_production_postgres15:${COMPOSE_PROJECT_NAME:-squarelet}
     volumes:
       - postgres15_data_local:/var/lib/postgresql/data
       - postgres15_backup_local:/backups
@@ -92,7 +94,7 @@ services:
 
   squarelet_celeryworker:
     <<: *django
-    image: squarelet_local_celeryworker
+    image: squarelet_local_celeryworker:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_redis
       - squarelet_postgres
@@ -104,7 +106,7 @@ services:
 
   squarelet_celerybeat:
     <<: *django
-    image: squarelet_local_celerybeat
+    image: squarelet_local_celerybeat:${COMPOSE_PROJECT_NAME:-squarelet}
     depends_on:
       - squarelet_redis
       - squarelet_postgres
@@ -116,4 +118,5 @@ services:
 
 networks:
   default:
-    name: "squarelet_default"
+    # MuckRock's dev environment joins this network by name.
+    name: "${SQUARELET_NETWORK:-squarelet_default}"

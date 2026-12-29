@@ -177,6 +177,19 @@ Be sure to stop (if needed) all the docker compose sessions from the different i
 
 Nginx is run in front of Django in this development environment in order to allow development of squarelet and client applications at the same time. This works by aliasing all needed domains to localhost, and allowing Nginx to properly route them. Other projects have their own docker compose files which will have their containers join the squarelet network, so the containers can communicate with each other properly. For more detail, see the Nginx config file at `compose/local/nginx/nginx.conf`.
 
+A second checkout of this repository, such as a git worktree, needs its own network, or its database shares a hostname with the main checkout's and connections reach either one. Add to its `.env`:
+
+```bash
+COMPOSE_PROJECT_NAME=squarelet-<topic>
+SQUARELET_NETWORK=squarelet-<topic>_default
+SQUARELET_HTTP_PORT=0
+SQUARELET_HTTPS_PORT=0
+```
+
+The ports matter because `inv test` starts nginx as a dependency of Django; with `0` it gets random ports instead of taking 80 and 443 from the main checkout.
+
+Other projects cannot reach a checkout on its own network, so leave this out of the checkout you use with them.
+
 ### Environment Variables
 
 The application is configured with environment variables in order to make it easy to customize behavior in different environments (dev, testing, staging, production, etc). Some of the environment variables may be sensitive information, such as passwords or API tokens to various services. For this reason, they are not to be checked in to version control. In order to assist with the setup of a new development environment, a script called `initialize_dotenvs.py` is provided which will create the files in the expected places, with the variables included. Those which require external accounts will generally be left blank, and you may sign up for an account to use for development and add your own credentials in. You may also add extra configuration here as necessary for your setup.
