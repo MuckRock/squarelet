@@ -478,7 +478,7 @@ class TestHandleChargeSucceeded:
         mocker.patch(
             "squarelet.organizations.payments.providers"
             ".stripe_modern.stripe.Invoice.retrieve",
-            return_value=invoice,
+            return_value=stripe.Invoice.construct_from(invoice, "sk_test"),
         )
         mocker.patch(
             "squarelet.organizations.payments.providers"
@@ -717,7 +717,7 @@ class TestDownloadReceiptPdf:
         mocker.patch(
             "squarelet.organizations.payments.providers"
             ".stripe_modern.stripe.Invoice.retrieve",
-            return_value=invoice,
+            return_value=stripe.Invoice.construct_from(invoice, "sk_test"),
         )
         mocker.patch(
             "squarelet.organizations.payments.providers"
@@ -758,7 +758,7 @@ class TestDownloadReceiptPdf:
         mocker.patch(
             "squarelet.organizations.payments.providers"
             ".stripe_modern.stripe.Invoice.retrieve",
-            return_value=invoice,
+            return_value=stripe.Invoice.construct_from(invoice, "sk_test"),
         )
 
         # This should not raise any errors
@@ -798,7 +798,7 @@ class TestDownloadReceiptPdf:
         mocker.patch(
             "squarelet.organizations.payments.providers"
             ".stripe_modern.stripe.Invoice.retrieve",
-            return_value=invoice,
+            return_value=stripe.Invoice.construct_from(invoice, "sk_test"),
         )
 
         tasks.handle_charge_succeeded(  # pylint: disable=no-value-for-parameter

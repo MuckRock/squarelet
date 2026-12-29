@@ -52,7 +52,8 @@ if [ -n "$HEROKU_APP_NAME" ] && [ -n "$STRIPE_SECRET_KEY" ]; then
     -d "enabled_events[]=invoice.paid" \
     -d "enabled_events[]=invoice.payment_failed" \
     -d "enabled_events[]=invoice.marked_uncollectible" \
-    -d "enabled_events[]=invoice.voided"); then
+    -d "enabled_events[]=invoice.voided" \
+    -d "enabled_events[]=refund.created"); then
     echo "Warning: Stripe webhook registration failed, continuing anyway."
   else
     ENDPOINT_ID=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['id'])")
